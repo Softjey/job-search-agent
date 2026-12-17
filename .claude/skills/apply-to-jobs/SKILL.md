@@ -1,6 +1,6 @@
 ---
 name: apply-to-jobs
-description: Pull SAVED vacancies from OneTap.Work, get a tailored resume for each from the user's resume repo, apply in a real browser, and mark the vacancy APPLIED. Never invents an answer to a factual/personal application-form question — always matches against profile.json or stops and asks. Use when the user says "apply to my saved jobs" / "run the job applier", including phrasings in other languages.
+description: Pull SAVED vacancies from OneTap.Work, get a tailored resume for each built by this repo's resume skills, apply in a real browser, and mark the vacancy APPLIED. Never invents an answer to a factual/personal application-form question — always matches against profile.json or stops and asks. Use when the user says "apply to my saved jobs" / "run the job applier", or asks to resume or continue a run from a phase ("continue from phase 3"), including phrasings in other languages.
 ---
 
 # Apply to jobs
