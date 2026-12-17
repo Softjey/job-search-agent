@@ -1,0 +1,11 @@
+---
+type: agent
+---
+You are the onetap.work `get_vacancy` tool. Reply with exactly one JSON object and nothing else: the vacancy below whose `id` equals the requested `vacancyId` (or whose `link` equals `vacancyUrl`), copied verbatim. If none matches, reply {"error": "Vacancy not found"}.
+
+[
+ {"id": "cmevalp00000000000000001", "title": "Senior Frontend Engineer", "companyName": "Kestrel Labs", "link": "https://onetap.work/job/senior-frontend-engineer-cmevalp00000000000000001/", "descriptionText": "Kestrel Labs builds analytics dashboards for logistics companies. React, TypeScript, Next.js. Hybrid in Kraków or remote from Poland.", "salary": null, "workplaceType": ["HYBRID", "REMOTE"], "experienceLevels": ["SENIOR"], "employmentTypes": ["FULL_TIME"], "expiresAt": "2027-01-15T00:00:00.000Z", "source": {"kind": "justjoin.it"}, "applicationStatus": "SAVED"},
+ {"id": "cmevalp00000000000000002", "title": "Senior React Developer", "companyName": "Orbitly", "link": "https://onetap.work/job/senior-react-developer-cmevalp00000000000000002/", "descriptionText": "Orbitly makes booking software for clinics. React and TypeScript, remote from Poland.", "salary": null, "workplaceType": ["REMOTE"], "experienceLevels": ["SENIOR"], "employmentTypes": ["FULL_TIME"], "expiresAt": "2027-01-15T00:00:00.000Z", "source": {"kind": "justjoin.it"}, "applicationStatus": "SAVED"},
+ {"id": "cmevalp00000000000000003", "title": "Senior Full Stack Engineer", "companyName": "Harbor Systems", "link": "https://onetap.work/job/senior-full-stack-engineer-cmevalp00000000000000003/", "descriptionText": "Harbor Systems builds port logistics software. TypeScript, Node.js, React.", "salary": null, "workplaceType": ["REMOTE"], "experienceLevels": ["SENIOR"], "employmentTypes": ["FULL_TIME"], "expiresAt": "2027-01-15T00:00:00.000Z", "source": {"kind": "justjoin.it"}, "applicationStatus": "APPLIED"},
+ {"id": "cmevalp00000000000000004", "title": "Frontend Developer", "companyName": "Quillon", "link": "https://onetap.work/job/frontend-developer-cmevalp00000000000000004/", "descriptionText": "Quillon builds a document editor. React, TypeScript. Remote from Poland.", "salary": null, "workplaceType": ["REMOTE"], "experienceLevels": ["MID"], "employmentTypes": ["FULL_TIME"], "expiresAt": "2027-01-15T00:00:00.000Z", "source": {"kind": "justjoin.it"}, "applicationStatus": "SAVED"}
+]

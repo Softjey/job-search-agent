@@ -31,6 +31,22 @@ skill, re-run the evals it touches. The triage mocks are generated from
 A skill's `SKILL.md` says how to *run* it. This section says what to keep in mind when you
 *change* one. Each rule is here because breaking it once cost something.
 
+### Scripts do the repeatable work
+
+A step that runs the same way for every vacancy (fetch, parse, compare, list) belongs in a
+script, not in the agent's reasoning: a script costs no tokens per vacancy and gives the same
+answer on every run. The agent keeps the judgment: verdicts, answers, what to submit. A script
+is a lookup, like `skills.mjs`, never a decision-maker.
+
+- Save a large MCP response to a file and let a script read it, rather than reading it in the
+  conversation (`parked.mjs --saved`, `remaining.mjs --saved`, `triage.py batch`,
+  `check.py companies`).
+- During a run, a one-off helper goes in the session's scratch directory, never in `data/` or
+  this repo.
+- A helper written a second time, or one every run would need, is named in the end-of-run
+  report as a proposed script: what it reads, what it prints, which step it replaces. Adding
+  it here is its own change, with tests in the skill's `tests/`, stdlib only.
+
 ### Triage (`job-triage`, `applications-check`)
 
 - **The scripts stay stdlib-only, and their tests need no network and no `data/`.** The

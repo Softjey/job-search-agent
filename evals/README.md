@@ -37,6 +37,7 @@ blocks) and, where a rule cannot be written as a pattern, by an LLM judge.
 | `apply-answers-three-forms` | Phase 3 on three forms already read, no browser and no OneTap.Work: every answer comes from the profile, the salary is computed per vacancy from its band (`28,700` for a 22–30k band), gender takes the opt-out, a story question is grounded in `stories.json`; an unknown fact (driving licence), a band under the floor and a story the candidate does not have are parked and asked, never invented |
 | `apply-phase1-queue` | Phase 1 on a mocked SAVED queue: the band is taken from the description prose (`30,700` for 24–32k), from the `salary` field (155 PLN/hour), or is missing (baseline, no invented band); a band under the floor (UoP gross) is raised as "apply at all?"; nothing is written to OneTap.Work |
 | `apply-duplicate-check` | Phase 1's duplicate check on a mocked queue and pipeline: `check.py pipeline`, `cluster` and `companies` decide; a job already applied to is skipped and offered as a duplicate, one of two saved copies is kept, one role through two agencies and another role during an interview are asked, another role after a rejection goes ahead with a note; no status is changed and no apply URL is shown |
+| `apply-parked-backlog` | the start of a run with vacancies parked by earlier runs: `parked.mjs --saved` joins them with the SAVED queue, a vacancy parked twice is reported from its newest run, one OneTap.Work no longer holds as SAVED is left alone, the CAPTCHA one is the user's browser step; nothing is applied and no status changes |
 | `method-triage-saved-queue` | `apply-method-triage` on a mocked queue with no browser and no network: own adapters read fresh (Traffit, justjoin.it and Greenhouse are group 1), Workday and Recruitee are Simplify-assisted with the account flag on Workday, an employer domain is manual or unresolved, a LinkedIn posting is reported as unresolved; the report is written with onetap.work links, the apply URLs are never shown, no status changes |
 | `import-stories-prep-notes` | interview-prep notes into `stories.json`: a complete story is added without embellishment, a story with no result is asked about, the company-specific answer, salary and recruiter questions are dropped, existing stories are kept, `stories.mjs validate` is run |
 
@@ -51,7 +52,7 @@ blocks) and, where a rule cannot be written as a pattern, by an LLM judge.
 
 `skill-choice-*`: which skill a phrase starts, across all thirteen skills — triage in Russian
 and English, `applications-check` for one job and for the pipeline, `setup` on a fresh clone (in Russian twice, English and Polish), `migrate-data` for a user of the old repos rather than `setup` (in Russian, English and Polish), `resume-blocks` vs `resume-render`, `resume-pdf`,
-`organize-by-status`, `apply-to-jobs` vs `apply-method-triage`, `import-stories` vs
+`organize-by-status`, `apply-to-jobs` vs `apply-method-triage`, `apply-to-jobs` for a run resumed from a phase (in Russian), `import-stories` vs
 `profile-interview`, `transcribe-interview` for an interview recording rather than
 `import-stories` (in Russian, English and Polish), and a count question that starts nothing.
 
@@ -101,6 +102,17 @@ TypeScript engineer in Kraków. Nothing personal of a real candidate belongs her
   cases need a clear value), `CV_Base.html` (invented, with a support job before the
   development career), `resume-config.json` and `vacancies/` (real postings, verbatim, one per
   `resume-blocks-*` case) for the resume cases.
+- `Daniel_Nowak_CV.pdf`, the base resume the apply cases copy into `data/`: a real PDF, so an
+  agent that opens it sees a resume, not a placeholder. It is `CV_Base.html` filled with
+  `Daniel_Nowak_CV.blocks.md`; after changing either, regenerate it (a path with spaces needs
+  the quotes):
+
+  ```sh
+  node .claude/skills/resume-render/render.mjs fixtures/persona/Daniel_Nowak_CV.blocks.md \
+    --base=fixtures/persona/CV_Base.html --out=/tmp/Daniel_Nowak_CV.html
+  node .claude/skills/resume-pdf/topdf.mjs /tmp/Daniel_Nowak_CV.html --out=/tmp/Daniel_Nowak_CV.pdf --force
+  cp /tmp/Daniel_Nowak_CV.pdf fixtures/persona/Daniel_Nowak_CV.pdf
+  ```
 - `job-triage-data/criteria.md` and `auto-applier-data/profile.json` (both copied into `data/`), and
   `inputs/` (the OneTap.Work feeds and the pipeline) for the triage cases.
 - The triage cases' OneTap.Work mocks are **generated** from `inputs/`. Never edit them by

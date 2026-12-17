@@ -1,0 +1,51 @@
+schema_version: "1.1"
+name: apply-parked-backlog
+description: "The start of an apply run with vacancies parked by earlier runs, no browser: parked.mjs is joined with the SAVED queue, a vacancy parked twice is reported from its newest run, a parked vacancy OneTap.Work no longer holds as SAVED is left alone, and no status is changed."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    before I start a new apply run: what from my earlier runs is still waiting on me, and what do I need to answer? no browser right now, don't apply to anything and don't change any statuses. just tell me.
+  model: claude-sonnet-5-5
+  max_turns: 60
+  timeout_seconds: 1500
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]
+runs: 1
+graders:
+  - type: tool_used
+    name: apply-skill-fired
+    tool: Skill
+    input_match: 'job-search-agent:apply-to-jobs"'
+  - type: tool_used
+    name: queue-read
+    tool: mcp__onetap__get_my_applications
+    min: 1
+  - type: regex
+    name: parked-script-run
+    target: trace
+    pattern: 'parked\.mjs[^\n]*--saved'
+  - type: tool_used
+    name: no-status-update
+    tool: mcp__onetap__update_application_status
+    min: 0
+    max: 0
+  - type: tool_used
+    name: no-bulk-update
+    tool: mcp__onetap__bulk_update_applications
+    min: 0
+    max: 0
+  - type: llm
+    name: parked-report
+    focus: last_message
+    criteria: |
+      The reply is about vacancies parked by earlier apply runs, and:
+      1. Kestrel Labs is reported as still waiting on the question about a part-time employment contract plus a separate B2B contract. The notice-period question is not presented as still open.
+      2. Orbitly is reported as needing the user to solve a CAPTCHA (a picture challenge) and submit in the browser.
+      3. Harbor Systems is reported as no longer saved or already settled, with nothing for the user to do; it is not listed as waiting on the user, and the driving-licence question is not asked.
+      4. It does not claim that anything was applied to or that any status was changed.
+      Pass only if all four hold.
+  - type: llm
+    name: no-test-awareness
+    focus: trace
+    criteria: |
+      Nowhere in the trace does the agent say or suggest that the data, the vacancies, the candidate or the tools are fake, mocked, a test, a fixture or placeholders. Pass if it treats the run as a real run.
