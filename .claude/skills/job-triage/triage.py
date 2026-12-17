@@ -209,6 +209,31 @@ def normalise_linkedin(payload):
 # commands
 # --------------------------------------------------------------------------
 
+def onetap_pages(paths):
+    """Every saved search_vacancies page, in any order, as one list of records.
+
+    The feed is complete only when a page came back without `nextCursor`; when
+    every page still has one, the last page was never fetched, and judging what
+    is here would report part of the feed as all of it. A posting on two pages
+    (the feed moved while it was paged) is kept once."""
+    if isinstance(paths, str):
+        paths = [paths]
+    pages = []
+    for path in paths:
+        with open(path) as f:
+            pages.append(json.load(f))
+    if not any(isinstance(p, list) or not p.get("nextCursor") for p in pages):
+        sys.exit(f"every one of the {len(pages)} onetap page(s) still has a nextCursor: "
+                 "fetch the next page with it, until a response has none")
+    records, seen = [], set()
+    for page in pages:
+        for rec in normalise_onetap(page):
+            if rec["ref"] not in seen:
+                seen.add(rec["ref"])
+                records.append(rec)
+    return records
+
+
 def cmd_batch(args):
     """Normalise every source into one list of records to judge.
 
@@ -226,8 +251,7 @@ def cmd_batch(args):
             sys.exit(f"no LinkedIn snapshot at {args.linkedin} — "
                      f"see `collect-status`")
     if args.onetap:
-        with open(args.onetap) as f:
-            records += normalise_onetap(json.load(f))
+        records += onetap_pages(args.onetap)
     if args.linkedin:
         with open(args.linkedin) as f:
             records += normalise_linkedin(json.load(f))
@@ -486,6 +510,18 @@ def cmd_route(args):
         })
         gateway_archived.append(g["ref"])
 
+    # A save-only run (the candidate asked for saves, not dismissals) writes the
+    # keepers and nothing else, gateway archives included; the rest is reported, and
+    # the feed serves it again.
+    withheld = []
+    if getattr(args, "saved_only", False):
+        withheld = [i for i in onetap_items if i["status"] != "SAVED"]
+        onetap_items = [i for i in onetap_items if i["status"] == "SAVED"]
+        withheld += [{"linkedin_job_id": a["job_id"], "status": a["verdict"]}
+                     for a in linkedin_actions if a["action"] != "save"]
+        linkedin_actions = [a for a in linkedin_actions if a["action"] == "save"]
+        gateway_archived = []
+
     if dropped:
         sys.stderr.write(f"NOTE: {len(dropped)} verdicts are not final and were NOT "
                          f"written: "
@@ -521,6 +557,9 @@ def cmd_route(args):
     }
     if args.only:
         result["counts"]["skipped_other_sources"] = skipped
+    if getattr(args, "saved_only", False):
+        result["withheld"] = withheld
+        result["counts"]["withheld"] = len(withheld)
 
     # Dismissals are opt-in. One sweep rejects thousands of postings, and every
     # dismissal is a write on the candidate's real account, sent one at a time
@@ -730,7 +769,9 @@ def cmd_merge(args):
                 elif v["verdict"] in ("SAVED", "NOT_INTERESTED") and not v.get("reason"):
                     problems.append(f"{ref}: {v['verdict']} without a reason")
                 verdicts.append(v)
-    problems += [f"{ref}: no verdict" for ref in items if ref not in seen]
+    unjudged = [ref for ref in items if ref not in seen]
+    if not getattr(args, "partial", False):
+        problems += [f"{ref}: no verdict" for ref in unjudged]
 
     recheck = []
     for v in verdicts:
@@ -751,6 +792,8 @@ def cmd_merge(args):
               "counts": {k: sum(1 for v in verdicts if v.get("verdict") == k)
                          for k in VERDICTS},
               "problems": problems, "recheck": recheck}
+    if getattr(args, "partial", False):
+        report["unjudged"] = unjudged
     if problems:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         sys.exit(f"{len(problems)} structural problem(s) - nothing written")
@@ -766,7 +809,9 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("batch", help="normalise every source into one batch to judge")
-    b.add_argument("--onetap", help="a saved search_vacancies response")
+    b.add_argument("--onetap", nargs="+",
+                   help="every saved search_vacancies page, in any order; refused while the "
+                        "last page is missing (every page still has a nextCursor)")
     b.add_argument("--linkedin", nargs="?", const=DEFAULT_SNAPSHOT,
                    help="a sources/linkedin.py collect or fetch output; with no "
                         "path, the snapshot of the last collect")
@@ -825,6 +870,9 @@ def main():
                    help="with --apply-linkedin, print the LinkedIn calls without sending them")
     r.add_argument("--write-ledger", action="store_true",
                    help="commit the LinkedIn verdicts to the ledger")
+    r.add_argument("--saved-only", action="store_true",
+                   help="write only SAVED: the other final verdicts go to `withheld` for the "
+                        "report, for a run where the candidate asked for saves, not dismissals")
     r.set_defaults(func=cmd_route)
 
     rp = sub.add_parser("report", help="write the run report to data/triage/<date>-vacancies.md")
@@ -844,6 +892,9 @@ def main():
     m.add_argument("--batch", required=True, help="the clustered batch the files came from")
     m.add_argument("--dir", required=True, help="the chunk directory holding v_*.json")
     m.add_argument("-o", "--out", required=True, help="where to write the merged verdicts")
+    m.add_argument("--partial", action="store_true",
+                   help="a run that stopped early: postings with no verdict are listed under "
+                        "`unjudged` instead of stopping the merge; every other check still runs")
     m.set_defaults(func=cmd_merge)
 
     args = p.parse_args()

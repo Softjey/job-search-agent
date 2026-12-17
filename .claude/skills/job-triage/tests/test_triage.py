@@ -80,6 +80,35 @@ class FoldAndQuotesTest(unittest.TestCase):
         self.assertEqual(triage.quotes_in("The company's stack isn't a fit"), [])
 
 
+class OnetapPagesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def page(self, name, ids, cursor):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w") as f:
+            json.dump({"vacancies": [{"id": i} for i in ids], "nextCursor": cursor}, f)
+        return path
+
+    def test_every_page_becomes_one_list_and_a_repeat_is_kept_once(self):
+        first = self.page("p1.json", ["a", "b"], "c1")
+        last = self.page("p2.json", ["b", "c"], None)
+        refs = [r["ref"] for r in triage.onetap_pages([last, first])]
+        self.assertEqual(sorted(refs), ["onetap:a", "onetap:b", "onetap:c"])
+
+    def test_refuses_when_the_last_page_was_never_fetched(self):
+        first = self.page("p1.json", ["a"], "c1")
+        second = self.page("p2.json", ["b"], "c2")
+        with self.assertRaises(SystemExit) as stop:
+            triage.onetap_pages([first, second])
+        self.assertIn("nextCursor", str(stop.exception))
+
+    def test_one_complete_page_and_a_single_path_still_work(self):
+        only = self.page("p1.json", ["a"], None)
+        self.assertEqual([r["ref"] for r in triage.onetap_pages(only)], ["onetap:a"])
+
+
 class MergeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -99,8 +128,8 @@ class MergeTest(unittest.TestCase):
         with open(os.path.join(self.dir, name), "w") as f:
             json.dump(verdicts, f)
 
-    def run_merge(self):
-        args = SimpleNamespace(batch=self.batch, dir=self.dir, out=self.out)
+    def run_merge(self, partial=False):
+        args = SimpleNamespace(batch=self.batch, dir=self.dir, out=self.out, partial=partial)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             triage.cmd_merge(args)
@@ -124,6 +153,24 @@ class MergeTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             self.run_merge()
         self.assertFalse(os.path.exists(self.out))
+
+    def test_partial_lists_the_unjudged_and_still_checks_the_quotes(self):
+        self.write_verdicts("v_000.json", [
+            {"ref": "onetap:2", "verdict": "NOT_INTERESTED", "reason": "Gate 2 - 'invented line'."},
+        ])
+        report = self.run_merge(partial=True)
+        self.assertEqual(report["unjudged"], ["onetap:1"])
+        self.assertEqual(report["problems"], [])
+        self.assertEqual([r["ref"] for r in report["recheck"]], ["onetap:2"])
+        with open(self.out) as f:
+            self.assertEqual([v["ref"] for v in json.load(f)], ["onetap:2"])
+
+    def test_partial_still_refuses_a_posting_judged_twice(self):
+        verdict = {"ref": "onetap:1", "verdict": "SAVED", "reason": "Fits."}
+        self.write_verdicts("v_000.json", [verdict])
+        self.write_verdicts("v_001.json", [verdict])
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_merge(partial=True)
 
     def test_a_posting_judged_twice_stops_the_merge(self):
         verdict = {"ref": "onetap:1", "verdict": "SAVED", "reason": "Fits."}
@@ -169,12 +216,13 @@ class RouteTest(unittest.TestCase):
         with open(self.batch, "w") as f:
             json.dump({"items": [{"ref": "onetap:9", "unreadable": "posting removed"}]}, f)
 
-    def run_route(self, verdicts):
+    def run_route(self, verdicts, saved_only=False):
         with open(self.verdicts, "w") as f:
             json.dump(verdicts, f)
         args = SimpleNamespace(verdicts=self.verdicts, batch=self.batch, only=None,
                                apply_linkedin=False, dry_run=False,
-                               dismiss_rejections=False, write_ledger=False)
+                               dismiss_rejections=False, write_ledger=False,
+                               saved_only=saved_only)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             triage.cmd_route(args)
@@ -211,6 +259,31 @@ class RouteTest(unittest.TestCase):
         ])
         for item in result["onetap_bulk_update_applications"]["items"]:
             self.assertIn(item["status"], onetap_statuses)
+
+    def test_saved_only_writes_the_keepers_and_reports_the_rest(self):
+        result, _ = self.run_route([
+            {"ref": "onetap:1", "verdict": "SAVED", "reason": "Fits."},
+            {"ref": "onetap:2", "verdict": "NOT_INTERESTED", "reason": "Gate 1 - Java only."},
+            {"ref": "onetap:9", "verdict": "UNREADABLE"},
+            {"ref": "linkedin:5", "verdict": "SAVED", "reason": "Fits."},
+            {"ref": "linkedin:6", "verdict": "NOT_INTERESTED", "reason": "Gate 3 - on-site."},
+        ], saved_only=True)
+        items = result["onetap_bulk_update_applications"]["items"]
+        self.assertEqual([(i["vacancyId"], i["status"]) for i in items], [("1", "SAVED")])
+        self.assertEqual([a["action"] for a in result["linkedin_actions"]], ["save"])
+        self.assertEqual(len(result["linkedin_create_custom_vacancy"]), 1)
+        withheld = {w.get("vacancyId") or w.get("linkedin_job_id"): w["status"] for w in result["withheld"]}
+        self.assertEqual(withheld, {"2": "NOT_INTERESTED", "6": "NOT_INTERESTED"})
+        # onetap has no UNREADABLE status in any mode: it is reported, never written.
+        self.assertEqual([u["ref"] for u in result["onetap_unreadable"]], ["onetap:9"])
+        self.assertEqual(result["counts"]["linkedin_dismissals"], 0)
+
+    def test_without_saved_only_nothing_is_withheld(self):
+        result, _ = self.run_route([
+            {"ref": "onetap:2", "verdict": "NOT_INTERESTED", "reason": "Gate 1 - Java only."},
+        ])
+        self.assertNotIn("withheld", result)
+        self.assertEqual(len(result["onetap_bulk_update_applications"]["items"]), 1)
 
     def test_undecided_and_unknown_verdicts_are_never_written(self):
         result, err = self.run_route([
@@ -327,6 +400,26 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("gateway: jobleads.com, skipped by policy", items["jl"]["notes"])
         self.assertEqual(items["dr"]["status"], "SAVED")
         self.assertEqual(result["counts"]["gateway_archived"], 1)
+
+    def test_a_save_only_run_withholds_the_gateway_archives(self):
+        _, batch_path = self.run_batch([self.JOBLEADS, self.DIRECT])
+        verdicts = os.path.join(self.tmp.name, "v.json")
+        with open(verdicts, "w") as f:
+            json.dump([{"ref": "onetap:dr", "verdict": "SAVED", "reason": "Fits."}], f)
+        args = SimpleNamespace(verdicts=verdicts, batch=batch_path, only=None,
+                               apply_linkedin=False, dry_run=False,
+                               dismiss_rejections=False, write_ledger=False,
+                               saved_only=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            triage.cmd_route(args)
+        result = json.loads(out.getvalue())
+        self.assertEqual([(i["vacancyId"], i["status"])
+                          for i in result["onetap_bulk_update_applications"]["items"]],
+                         [("dr", "SAVED")])
+        self.assertEqual([(w["vacancyId"], w["status"]) for w in result["withheld"]],
+                         [("jl", "ARCHIVED")])
+        self.assertEqual(result["counts"]["gateway_archived"], 0)
 
 
 class ReportTest(unittest.TestCase):

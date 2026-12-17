@@ -66,11 +66,11 @@ python3 $C/check.py cluster --batch /tmp/batch.json -o /tmp/batch.clustered.json
 python3 $S/triage.py route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json
 ```
 
-**onetap only:** save **every page** of the `search_vacancies` response (follow
-`nextCursor` to the end — see step 1) into `/tmp/onetap.json`, then
+**onetap only:** keep **every page** of the `search_vacancies` response (follow
+`nextCursor` to the end — see step 1), then pass them all:
 
 ```bash
-python3 $S/triage.py batch --onetap /tmp/onetap.json -o /tmp/batch.json
+python3 $S/triage.py batch --onetap /path/page1.txt /path/page2.txt ... -o /tmp/batch.json
 ```
 
 **Both:** pass both flags to `batch`. Prefer it for a full sweep — the two
@@ -267,10 +267,10 @@ risk.
 `useSavedFilters: true` and `applicationStatus: "NONE"`. Prefer
 `useSavedFilters` over transcribing the fields by hand — a forgotten
 per-workplace `cities` / `countries` silently returns worldwide results.
-Save the response to `/tmp/onetap.json`.
+Keep each page's saved file for `batch`.
 
 A small response comes back inline instead of as a saved file. Then write it
-to `/tmp/onetap.json` with `Write` **verbatim**: every vacancy, every field,
+to a page file of its own with `Write` **verbatim**: every vacancy, every field,
 the full `descriptionText`. Never shorten, summarise or drop the intro and
 benefits paragraphs: `check.py cluster` and `match` decide duplicates on the
 description text, and a trimmed copy hides a re-listed job.
@@ -282,24 +282,16 @@ read as the whole feed: page 1 was judged and reported as "100 new" while page 2
 held 90 more, and the candidate had to catch it. The feed is finished only when
 `nextCursor` is absent. Use `limit: 100`, pass each `nextCursor` back as
 `cursor` unchanged, and stop only when a response has none. Responses this size
-are saved by the harness to a `tool-results/*.txt` file, so read them with
-Python, not by eye:
+are saved by the harness to a `tool-results/*.txt` file. Never read them by eye
+or merge them by hand: pass every page to step 2's `batch`, which reads them in
+any order, keeps a posting that moved between pages once, and **refuses** while
+every page still has a `nextCursor` (the last page was never fetched):
 
 ```bash
-python3 - <<'EOF'
-import json
-pages = ["/path/page1.txt", "/path/page2.txt"]   # every saved response, in order
-out = {"vacancies": [], "pages": len(pages)}
-for p in pages:
-    out["vacancies"] += json.load(open(p))["vacancies"]
-json.dump(out, open("/tmp/onetap.json", "w"))
-print(len(out["vacancies"]), "vacancies from", len(pages), "pages")
-EOF
+python3 $S/triage.py batch --onetap /path/page1.txt /path/page2.txt ... -o /tmp/batch.json
 ```
 
-The last page's `nextCursor` must be empty; if the last file you merged still
-has one, a page is missing. Report the real count ("190 new over 2 pages"),
-never the `total`.
+Report the real count it prints ("190 new over 2 pages"), never the `total`.
 
 **LinkedIn.** No login, no cookies — `sources/linkedin.py` uses LinkedIn's
 public `jobs-guest` endpoints. (Only the *writes* in step 5 need a session.)
@@ -468,7 +460,7 @@ trust `posted_at` over position.
 ### 2. Batch
 
 ```bash
-python3 $S/triage.py batch --onetap /tmp/onetap.json --linkedin -o /tmp/batch.json
+python3 $S/triage.py batch --onetap /path/page*.txt --linkedin -o /tmp/batch.json
 ```
 
 This normalises both shapes into one record type. Everything that came back is
@@ -610,7 +602,11 @@ python3 $S/triage.py merge --batch /tmp/batch.clustered.json --dir /tmp/chunks -
 
 It **refuses** to write on a structural gap — a posting with no verdict, one
 judged twice, a ref not in the batch, a save or rejection without a reason, an
-`UNDECIDED` without a question. Re-run the agent on that chunk. It **warns**,
+`UNDECIDED` without a question. Re-run the agent on that chunk. A run that
+stops before the whole batch is judged (the candidate asked for a number of
+saves, or the budget ran out) passes `--partial`: the postings with no verdict are
+listed under `unjudged` and come back next run, and every other check still
+runs. Never cut the batch or skip the merge to get past a gap. It **warns**,
 under `recheck`, about every rejection with no quote or with a quote that is
 not in the posting — diacritics, dashes and case are folded first, so
 text typed without diacritics still matches. Such a reason was paraphrased or invented:
@@ -694,6 +690,15 @@ That prints the exact arguments for each call:
   they are written nowhere and resurface next run; list them in the report.
 - `dropped` → verdicts that are not `SAVED`, `NOT_INTERESTED` or `UNREADABLE`.
   They are written nowhere; fix the verdict file and route again.
+- `withheld` → only with `--saved-only`, below.
+
+**When the candidate asked only for saves** ("save me 50 jobs", not "triage the
+feed"), add `--saved-only`. The calls then carry the keepers alone, every other
+final verdict lands in `withheld`, gateway `ARCHIVED` entries included, and the
+report lists them as not written: a rejection, a duplicate or a gateway skip is a status the candidate did not ask to change, and
+the feed serves it again next run. Never filter `route`'s output by hand to get
+the same effect. The LinkedIn ledger still records every verdict, which is a
+local file and not a dismissal.
 
 `route` exits non-zero, writing nothing, when a verdict it would write has an
 empty note or a placeholder one (`placeholder`, `tbd`, `todo`, `undecided`,
