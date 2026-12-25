@@ -401,9 +401,11 @@ Two cases deserve calling out rather than listing:
 Hand `route` the **checked** verdicts, never the raw ones:
 
 ```bash
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json \
-        --apply-linkedin --write-ledger
+node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json
 ```
+
+The LinkedIn calls and the ledger follow job-triage step 8, which sends each call
+only once.
 
 ## When the candidate overrules
 

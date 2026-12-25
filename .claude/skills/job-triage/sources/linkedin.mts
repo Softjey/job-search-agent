@@ -1902,8 +1902,9 @@ type Verdict = Partial<LedgerRecord>;
 
 /** Write verdicts into the ledger so the next search skips them. */
 function record(args: { json_file: string | null }): void {
-  const payload = readJson<Verdict[] | { verdicts?: Verdict[] }>(args.json_file || 0);
-  const entries = Array.isArray(payload) ? payload : payload.verdicts ?? [];
+  // A verdict list, a judge's {verdicts}, or what route printed, which holds them as ledger_pending.
+  const payload = readJson<Verdict[] | { verdicts?: Verdict[]; ledger_pending?: Verdict[] }>(args.json_file || 0);
+  const entries = Array.isArray(payload) ? payload : payload.verdicts ?? payload.ledger_pending ?? [];
   const ledger = loadLedger();
   const now = nowIso();
   let added = 0;

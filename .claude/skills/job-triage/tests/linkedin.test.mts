@@ -261,6 +261,13 @@ describe("the ledger", () => {
     expect(JSON.parse((await cli("ledger", "--saved")).out)).toHaveLength(1);
   });
 
+  it("takes what route printed, with the actions LinkedIn accepted", async () => {
+    const file = join(data, "routed.json");
+    writeJsonFile(file, { ledger_pending: [{ job_id: "10", verdict: "SAVED", linkedin_action: "save" }], linkedin_actions: [] });
+    expect(JSON.parse((await cli("record", file)).out)).toMatchObject({ added: 1 });
+    expect(readJsonFile(ledgerPath).jobs["10"]).toMatchObject({ verdict: "SAVED", linkedin_action: "save" });
+  });
+
   it("is left alone when a verdict has no job id", async () => {
     const file = join(data, "verdicts.json");
     writeJsonFile(file, [{ verdict: "SAVED" }]);

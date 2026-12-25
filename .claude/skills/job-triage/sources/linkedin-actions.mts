@@ -4,7 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import { gunzipSync } from "node:zlib";
 import * as dataDir from "../data-dir.mts";
-import { command, exit, log, print, runIfMain, runProgram, type Program } from "../lib/cli.mts";
+import { Exit, command, exit, log, print, runIfMain, runProgram, type Program } from "../lib/cli.mts";
 import { HttpError, NetworkError, type Request, type Response } from "../lib/http.mts";
 import { dumps, has } from "../lib/json.mts";
 import { shown, strip, stripChars } from "../lib/text.mts";
@@ -148,17 +148,24 @@ const pageInstance = (): string => `urn:li:page:d_flagship3_search_srp_jobs;${ra
 // http
 // --------------------------------------------------------------------------
 
+/** The request went out and no usable answer came back. A write must not be sent again: LinkedIn may have done it. */
+class LostAnswer extends Error {
+  override name = "LostAnswer";
+}
+
+const REFUSED_SESSION = [401, 403, 999];
+const isLoginPage = ({ pathname }: URL): boolean => /^\/(uas\/login|login|authwall|checkpoint)/.test(pathname);
+
 type Answer = Response & { reason: string; location: string | undefined };
 
 function requestOnce(url: URL, { method = "GET", headers = {}, body, timeoutSeconds = 30 }: Request): Promise<Answer> {
   return new Promise((resolve, reject) => {
     let isSent = false;
-    let isTimedOut = false;
-    // Once the request is out, a broken connection does not say whether the write
-    // happened, so only a timeout or a failure to send counts as a NetworkError.
+    // Once the request is out, neither a broken connection nor a timeout says whether
+    // the write happened. Only a failure to send counts as a NetworkError.
     const fail = (error: NodeJS.ErrnoException) => {
       const message = error.message || error.code || error.name;
-      reject(isSent && !isTimedOut ? new Error(`no complete answer from LinkedIn: ${message}`) : new NetworkError(message));
+      reject(isSent ? new LostAnswer(`no complete answer from LinkedIn: ${message}`) : new NetworkError(message));
     };
     const req = (url.protocol === "http:" ? http : https).request(url, {
       method,
@@ -177,8 +184,8 @@ function requestOnce(url: URL, { method = "GET", headers = {}, body, timeoutSeco
           resolve({
             status, reason: res.statusMessage ?? "", location: res.headers.location, body: isGzip ? gunzipSync(raw) : raw,
           });
-        } catch (error) {
-          reject(error);
+        } catch {
+          reject(new LostAnswer("the answer from LinkedIn is broken gzip"));
         }
       };
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -189,10 +196,7 @@ function requestOnce(url: URL, { method = "GET", headers = {}, body, timeoutSeco
       if (!isSuccess) req.off("error", fail).on("error", finish);
     });
     req.on("finish", () => (isSent = true));
-    req.on("timeout", () => {
-      isTimedOut = true;
-      req.destroy(new Error("timed out"));
-    });
+    req.on("timeout", () => req.destroy(new Error("timed out")));
     req.on("error", fail);
     req.end(body);
   });
@@ -203,17 +207,35 @@ function requestOnce(url: URL, { method = "GET", headers = {}, body, timeoutSeco
  * broken connection the same way, so a write whose answer was lost would be sent again,
  * and it follows a redirect to the same page ten times. Here it is followed four times.
  */
-async function send(target: string, request: Request): Promise<Response> {
-  let url = new URL(target);
+async function send(address: string, request: Request): Promise<Response> {
+  let url = new URL(address);
   let current = request;
   const visits = new Map<string, number>();
   for (;;) {
-    const answer = await requestOnce(url, current);
+    const answer = await requestOnce(url, current).catch((error: unknown) => {
+      // LinkedIn answered the first request: failing to follow it is not a failure to send it.
+      throw visits.size && error instanceof NetworkError ? new LostAnswer(error.message) : error;
+    });
     if (answer.status >= 200 && answer.status < 300) return answer;
+    const target = answer.location && URL.canParse(answer.location, url.href) ? new URL(answer.location, url) : null;
+    // A write answered with a redirect nobody can read may have been done.
+    const isRedirect = answer.status >= 300 && answer.status < 400;
+    if (isRedirect && answer.location && !target && (request.method ?? "GET") !== "GET") {
+      throw new LostAnswer(`http ${answer.status} with an unreadable redirect address`);
+    }
+    if (answer.status >= 300 && answer.status < 400 && target && isLoginPage(target)) {
+      throw new HttpError(401, "redirected to the login page", answer.body);
+    }
     const isFollowed = [301, 302, 303].includes(answer.status) || ([307, 308].includes(answer.status) && current.method === "GET");
-    const next = isFollowed && answer.location ? new URL(answer.location, url) : null;
+    const next = isFollowed ? target : null;
     const seen = next ? visits.get(next.href) ?? 0 : 0;
-    if (!next || seen >= 4 || visits.size >= 10) throw new HttpError(answer.status, answer.reason, answer.body);
+    if (!next || seen >= 4 || visits.size >= 10) {
+      // This is the answer to the page a write led to, not to the write.
+      if (visits.size && request.method !== "GET" && !REFUSED_SESSION.includes(answer.status)) {
+        throw new LostAnswer(`http ${answer.status} after a redirect`);
+      }
+      throw new HttpError(answer.status, answer.reason, answer.body);
+    }
     visits.set(next.href, seen + 1);
     const dropped = ["content-type"];
     // The session cookie never follows a redirect to another host, or from https to http.
@@ -273,7 +295,13 @@ class Session {
     };
   }
 
-  /** One Voyager call. The answer's body is null when it is empty. */
+  /**
+   * One Voyager call. The answer's body is null when it is empty.
+   *
+   * A read is retried after any passing failure. A write is retried only when LinkedIn
+   * certainly did not process it: a 429, or a request that never went out. After a 5xx or
+   * an unusable answer it may have been processed, and that is a LostAnswer.
+   */
   async call(url: string, { body, pem, method = "POST" }: CallOptions): Promise<{ status: number; body: unknown }> {
     // An id that is not a number could make the parser rewrite the address: `1/../2` names another job.
     if (new URL(url).href !== url) throw new Error(`not a valid address, nothing was sent: ${url}`);
@@ -283,6 +311,7 @@ class Session {
       ...(body ? { body: dumps(body, { ascii: true }) } : {}),
       timeoutSeconds: 30,
     };
+    const isWrite = method !== "GET";
     let delay = 3;
     for (let attempt = 1; ; attempt++) {
       const isLast = attempt === TRIES;
@@ -290,23 +319,28 @@ class Session {
       try {
         const answer = await io.send(url, request);
         const text = answer.body.toString("utf8");
-        return { status: answer.status, body: strip(text) ? parseJson(text, `the answer from ${url}`) : null };
+        try {
+          return { status: answer.status, body: strip(text) ? parseJson(text, `the answer from ${url}`) : null };
+        } catch (error) {
+          throw isWrite && error instanceof Error ? new LostAnswer(error.message) : error;
+        }
       } catch (error) {
         if (error instanceof HttpError) {
           // An expired or mistyped session is not worth retrying, and the
           // 999 is LinkedIn's "we think you are a bot" answer.
-          if ([401, 403, 999].includes(error.status)) {
+          if (REFUSED_SESSION.includes(error.status)) {
             exit(
               `LinkedIn refused the session (HTTP ${error.status}) on ${url}\n`
               + `  cookies came from ${this.origin}\n`
               + "  li_at expires and JSESSIONID rotates on logout — re-copy both.",
             );
           }
+          if (isWrite && error.status >= 500) throw new LostAnswer(`http ${error.status}`);
           if (![429, 500, 502, 503, 504].includes(error.status) || isLast) {
             exit(`HTTP ${error.status} on ${url}\n  ${error.body.subarray(0, 400).toString("utf8")}`);
           }
           problem = `http ${error.status}`;
-        } else if (error instanceof NetworkError && !isLast) {
+        } else if ((error instanceof NetworkError || (error instanceof LostAnswer && !isWrite)) && !isLast) {
           problem = error.message;
         } else {
           throw error;
@@ -336,6 +370,7 @@ type FeedbackAction = "dismiss" | "undoDismiss";
 type Result = { job_id: string; action: string } & (
   | { dry_run: true; url: string; body: JsonObject }
   | { status: number; dismissed?: unknown; saved?: boolean; ok: boolean }
+  | { unknown: string }
 );
 
 type Action = (session: Session, jobId: string) => Promise<Result>;
@@ -343,8 +378,9 @@ type Action = (session: Session, jobId: string) => Promise<Result>;
 /** The records Voyager sends along with an answer. */
 function includedIn(body: unknown): JsonObject[] {
   if (isEmpty(body)) return [];
-  if (!isObject(body)) throw new Error("unexpected answer from LinkedIn: not a JSON object");
-  return body["included"] === undefined ? [] : body["included"] as JsonObject[];
+  const records = isObject(body) ? body["included"] ?? [] : null;
+  if (!Array.isArray(records) || !records.every(isObject)) throw new LostAnswer("unexpected answer from LinkedIn");
+  return records;
 }
 
 /** dismiss / undoDismiss. Both take the same body and differ only in ?action. */
@@ -394,21 +430,66 @@ const BATCHES = {
   unsave: { label: "unsave", act: saveState(false), pause: PAUSE },
 } satisfies Record<string, Batch>;
 
-/** Apply one action across job ids, one at a time, and report each. */
-async function runBatch(session: Session, jobIds: string[], { label, act, pause }: Batch): Promise<Result[]> {
-  const results: Result[] = [];
+/** This many unknown outcomes in a row mean LinkedIn is in trouble: sending on would only add to it. */
+const MAX_UNKNOWN_IN_A_ROW = 3;
+
+type Step = { job_id: string; action: string };
+/** Where a batch ended early. Nothing was sent for the steps in `not_sent`. */
+type Stopped = Step & { reason: string; not_sent: Step[] };
+type Outcome = { results: Result[]; stopped: Stopped | null };
+
+const stepsOf = ({ label }: Batch, jobIds: string[]): Step[] => jobIds.map((job_id) => ({ job_id, action: label }));
+
+/**
+ * Apply one action across job ids, one at a time, and report each.
+ *
+ * A call that fails for good ends the batch, but never loses it: LinkedIn has
+ * already carried out the calls before it, and the caller has to record them.
+ * `earlier` holds the results of the batch before this one; the outcome includes them.
+ */
+async function runBatch(session: Session, jobIds: string[], batch: Batch, earlier: Result[] = []): Promise<Outcome> {
+  const { label, act, pause } = batch;
+  const results = [...earlier];
   for (const [i, jobId] of jobIds.entries()) {
+    const line = (mark: string) => log(`  [${i + 1}/${jobIds.length}] ${label} ${jobId}: ${mark}\n`);
+    const stop = (reason: string): Outcome =>
+      ({ results, stopped: { job_id: jobId, action: label, reason, not_sent: stepsOf(batch, jobIds.slice(i + 1)) } });
     if (i) await polite(pause);
-    const result = await act(session, jobId);
+    let result: Result;
+    try {
+      result = await act(session, jobId);
+    } catch (error) {
+      if (!(error instanceof LostAnswer)) {
+        line("STOPPED");
+        if (error instanceof Error && !(error instanceof Exit)) log(`${error.stack}\n`);
+        return stop(error instanceof Exit ? String(error.code) : error instanceof Error ? error.message : String(error));
+      }
+      result = { job_id: jobId, action: label, unknown: error.message };
+    }
     results.push(result);
-    const mark = "dry_run" in result ? "dry" : result.ok ? "ok" : "FAILED";
-    log(`  [${i + 1}/${jobIds.length}] ${label} ${jobId}: ${mark}\n`);
+    if ("unknown" in result) {
+      line(`UNKNOWN (${result.unknown})`);
+      if (countUnknown(results.slice(-MAX_UNKNOWN_IN_A_ROW)) === MAX_UNKNOWN_IN_A_ROW) {
+        return stop(`${MAX_UNKNOWN_IN_A_ROW} writes in a row with an unknown outcome`);
+      }
+      continue;
+    }
+    line("dry_run" in result ? "dry" : result.ok ? "ok" : "FAILED");
   }
-  return results;
+  return { results, stopped: null };
 }
 
-const countFailed = (results: Result[]): number => results.filter((r) => !("dry_run" in r) && !r.ok).length;
+const countFailed = (results: Result[]): number => results.filter((r) => "ok" in r && !r.ok).length;
+const countUnknown = (results: Result[]): number => results.filter((r) => "unknown" in r).length;
 const printJson = (data: JsonObject): void => print(dumps(data, { indent: 2, ascii: true }));
+
+function report(summary: JsonObject, { results, stopped }: Outcome): void {
+  const failed = countFailed(results);
+  const unknown = countUnknown(results);
+  printJson({ results, ...summary, failed, unknown, ...(stopped ? { stopped } : {}) });
+  if (stopped) exit(stopped.reason);
+  if (failed || unknown) exit(1);
+}
 
 // --------------------------------------------------------------------------
 // commands
@@ -434,10 +515,9 @@ async function check(args: GlobalArgs): Promise<void> {
 }
 
 const actOnJobs = (batch: Batch) => async (args: GlobalArgs & { job_ids: string[] }): Promise<void> => {
-  const results = await runBatch(openSession(args), args.job_ids, batch);
-  const failed = countFailed(results);
-  printJson({ results, done: results.length - failed, failed });
-  if (failed) exit(1);
+  const outcome = await runBatch(openSession(args), args.job_ids, batch);
+  const { results } = outcome;
+  report({ done: results.length - countFailed(results) - countUnknown(results) }, outcome);
 };
 
 /**
@@ -471,13 +551,14 @@ async function apply(args: GlobalArgs & { json_file: string | null }): Promise<v
 
   log(`linkedin: ${toSave.length} to save, ${toDismiss.length} to dismiss, ${skipped.length} left alone\n`);
   const session = openSession(args);
-  const results = await runBatch(session, toSave, BATCHES.save);
-  if (toSave.length && toDismiss.length) await polite(SAVE_PAUSE);
-  results.push(...await runBatch(session, toDismiss, BATCHES.dismiss));
-
-  const failed = countFailed(results);
-  printJson({ results, skipped, saved: toSave.length, dismissed: toDismiss.length, failed });
-  if (failed) exit(1);
+  let outcome = await runBatch(session, toSave, BATCHES.save);
+  if (outcome.stopped) {
+    outcome.stopped.not_sent.push(...stepsOf(BATCHES.dismiss, toDismiss));
+  } else {
+    if (toSave.length && toDismiss.length) await polite(SAVE_PAUSE);
+    outcome = await runBatch(session, toDismiss, BATCHES.dismiss, outcome.results);
+  }
+  report({ skipped, saved: toSave.length, dismissed: toDismiss.length }, outcome);
 }
 
 const jobsCommand = (name: string, help: string, batch: Batch) =>
