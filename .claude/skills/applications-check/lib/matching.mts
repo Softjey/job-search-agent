@@ -1,4 +1,4 @@
-import { fixed, strip } from "../../job-triage/lib/text.mts";
+import { firstChars, fixed, strip } from "../../job-triage/lib/text.mts";
 import { clean, linkKey } from "./keys.mts";
 import { duplicateNote, normaliseApplication, type Application, type Batch, type Tracked, type Verdict } from "./records.mts";
 import {
@@ -46,10 +46,24 @@ export function keepers(verdicts: Verdict[], batch: Batch): Keeper[] {
 }
 
 export type Candidate = { app: Application; record: Tracked };
+type Duplicate = { kind: "duplicate"; app: Application; matchedBy: string };
+/** `isShelved`: surely this job, but archived undecided, so the question is whether the candidate wants it now. */
+type Lookalike = { app: Application; why: string; isShelved?: boolean };
 type Match =
-  | { kind: "duplicate"; app: Application; matchedBy: string }
-  | { kind: "ask"; candidates: { app: Application; why: string }[] }
+  | Duplicate
+  | { kind: "ask"; candidates: Lookalike[] }
   | null;
+
+/** `route` writes this note itself, so it is the one archive reason a script can rely on. */
+const GATEWAY_NOTE = /^\s*gateway:/i;
+
+/**
+ * Whether a record was shelved without the candidate or the employer deciding on it: most
+ * often the offer expired before the application. The same job seen again may be open again.
+ * `settled` holds the applications whose history says otherwise.
+ */
+const isShelved = (app: Application, settled: ReadonlySet<string>): boolean =>
+  app.status === "ARCHIVED" && !GATEWAY_NOTE.test(app.notes ?? "") && !settled.has(app.id ?? "");
 
 /**
  * Find the application this keeper duplicates, or the ones too close to wave
@@ -62,26 +76,44 @@ type Match =
  * them is a resemblance, decided on the descriptions whenever both exist:
  * a shared title is not one job (Company C, 0.595), and a new title is not a
  * new job (an agency's re-post, 1.00).
+ *
+ * A match with a shelved record is a question, never a flip, and any other record of
+ * the job outranks it.
  */
-export function match(keeper: Keeper, candidates: Candidate[], companyOf: (name: Text) => string): Match {
+export function match(
+  keeper: Keeper, candidates: Candidate[], companyOf: (name: Text) => string, settled: ReadonlySet<string> = new Set(),
+): Match {
   const link = linkKey(keeper.link);
   const company = companyOf(keeper.company);
   const title = clean(keeper.title);
 
-  let same: Match = null;
-  const ask: { app: Application; why: string }[] = [];
+  let same: Duplicate | null = null;
+  const ask: Lookalike[] = [];
   for (const { app, record } of candidates) {
     const vacancy = app.vacancy ?? {};
+    const duplicate = (matchedBy: string): Duplicate | null => {
+      if (!isShelved(app, settled)) return { kind: "duplicate", app, matchedBy };
+      const note = strip(app.notes || "");
+      const archivedAs = note ? `its note: "${firstChars(note, 300)}"` : "it has no note";
+      ask.push({ app, isShelved: true, why: `matched on ${matchedBy}; ${archivedAs}` });
+      return null;
+    };
 
     // The same onetap record, not a duplicate of it. Only reachable if the
     // feed handed back something already tracked; skip it either way.
     if (keeper.source === "onetap" && app.vacancyId === keeper.source_id) continue;
 
-    if (link && linkKey(vacancy.link) === link) return { kind: "duplicate", app, matchedBy: "link" };
+    if (link && linkKey(vacancy.link) === link) {
+      const found = duplicate("link");
+      if (found) return found;
+      continue;
+    }
 
     if (keeper.source === "linkedin" && keeper.source_id
       && `${vacancy.link || ""} ${app.notes || ""}`.includes(keeper.source_id)) {
-      return { kind: "duplicate", app, matchedBy: "linkedin job id" };
+      const found = duplicate("linkedin job id");
+      if (found) return found;
+      continue;
     }
 
     if (!company || companyOf(vacancy.companyName) !== company) continue;
@@ -92,13 +124,12 @@ export function match(keeper: Keeper, candidates: Candidate[], companyOf: (name:
     if (keeper.description && record.description) {
       const score = containment(shingles(keeper.description), shingles(record.description));
       if (score >= AUTO_MERGE) {
-        const matchedBy = `description (${fixed(score, 2)} containment, title similarity ${fixed(titles, 2)})`;
-        same = { kind: "duplicate", app, matchedBy };
+        same = duplicate(`description (${fixed(score, 2)} containment, title similarity ${fixed(titles, 2)})`);
       } else if (isSameTitle || (titles >= ASK_TITLE && score >= ASK_DESC)) {
         ask.push({ app, why: `title similarity ${fixed(titles, 2)}, description containment ${fixed(score, 2)}` });
       }
     } else if (isSameTitle) {
-      same = { kind: "duplicate", app, matchedBy: "company + title (no description to compare)" };
+      same = duplicate("company + title (no description to compare)");
     } else if (titles >= ASK_TITLE) {
       ask.push({ app, why: `title similarity ${fixed(titles, 2)}, no description to compare` });
     }

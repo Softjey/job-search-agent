@@ -9,7 +9,7 @@ import { describeCandidates, missingLine, type DescribeArgs } from "./lib/descri
 import { cleanWords, companyKey, companyResolver, linkKey } from "./lib/keys.mts";
 import { keepers, match, reasonFor } from "./lib/matching.mts";
 import {
-  flattenCandidates, loadBatch, loadJsonArg, loadVerdicts, normaliseApplication, refuseTruncated,
+  flattenCandidates, loadBatch, loadJsonArg, loadVerdicts, normaliseApplication, refuseTruncated, settledApplications,
   type AgencyPair, type Application, type Batch, type SuspectedGroup, type Tracked, type Vacancy, type Verdict,
 } from "./lib/records.mts";
 
@@ -248,7 +248,7 @@ const withFloats = <T extends SuspectedGroup | AgencyPair>(group: T): object => 
   };
 };
 
-type MatchArgs = DescribeArgs & { verdicts: string; candidates: string; batch: string | null };
+type MatchArgs = DescribeArgs & { verdicts: string; candidates: string; batch: string | null; events: string | null };
 
 /** Flip the keepers that are already in the pipeline, and settle what clustering left open. */
 export async function matchKeepers(args: MatchArgs): Promise<void> {
@@ -280,19 +280,30 @@ export async function matchKeepers(args: MatchArgs): Promise<void> {
       + `means the posting has none; the title rules decide it:\n${missing.map(missingLine).join("\n")}`);
   }
 
+  const settled = args.events ? settledApplications(readJson(args.events)) : new Set<string>();
   const hits: object[] = [];
   const flipped = new Map<string, string>();
-  const asked: { ref: string; company: Vacancy["company"]; title: Vacancy["title"]; link: Vacancy["link"]; question: string }[] = [];
+  const asked: {
+    ref: string; company: Vacancy["company"]; title: Vacancy["title"]; link: Vacancy["link"]; question: string;
+    archived_applications?: string[];
+  }[] = [];
   for (const keeper of wanted) {
-    const found = match(keeper, candidates, companyOf);
+    const found = match(keeper, candidates, companyOf, settled);
     if (!found) continue;
     const { ref, company, title, link } = keeper;
     if (found.kind === "ask") {
-      const lookalikes = found.candidates.map(({ app: { vacancy, status }, why }) =>
-        `${shown(vacancy?.companyName)} / ${shown(vacancy?.title)} [${shown(status)}] ${shown(vacancy?.link)} (${why})`);
-      const question = firstChars("Possibly a duplicate of something already in the pipeline - "
-        + `confirm before writing it: ${lookalikes.join("; ")}`, 1000);
-      asked.push({ ref, company, title, link, question });
+      const list = (candidates: typeof found.candidates) => candidates.map(({ app: { vacancy, status }, why }) =>
+        `${shown(vacancy?.companyName)} / ${shown(vacancy?.title)} [${shown(status)}] ${shown(vacancy?.link)} (${why})`).join("; ");
+      const shelved = found.candidates.filter((c) => c.isShelved);
+      const lookalikes = found.candidates.filter((c) => !c.isShelved);
+      const question = firstChars([
+        ...(shelved.length ? [`This job was archived ${args.events ? "with no known application" : "(application history not checked)"}`
+          + ` and is posted again - do you want it now? ${list(shelved)}`] : []),
+        ...(lookalikes.length ? ["Possibly a duplicate of something already in the pipeline - "
+          + `confirm before writing it: ${list(lookalikes)}`] : []),
+      ].join(". "), 1000);
+      const archived = shelved.flatMap(({ app }) => app.id ?? []);
+      asked.push({ ref, company, title, link, question, ...(archived.length ? { archived_applications: archived } : {}) });
       continue;
     }
     const { app, matchedBy } = found;
@@ -323,7 +334,7 @@ export async function matchKeepers(args: MatchArgs): Promise<void> {
     if (reason !== undefined) return { ...v, verdict: "NOT_INTERESTED", reason, was: v.verdict, duplicate: true };
     let question = questions.get(v.ref);
     if (question === undefined) return v;
-    if (v.verdict === "UNDECIDED" && v.question) question = firstChars(`${v.question} ${question}`, 1000);
+    if (v.verdict === "UNDECIDED" && v.question) question = strip(`${firstChars(v.question, Math.max(0, 999 - charLength(question)))} ${question}`);
     return { ...v, verdict: "UNDECIDED", question, was: v.verdict, possible_duplicate: true };
   });
   const expanded = expandClusters(judged, batch.duplicates ?? []);
@@ -347,6 +358,12 @@ export async function matchKeepers(args: MatchArgs): Promise<void> {
     log(`${asked.length} keeper(s) look like something already tracked `
       + "and were set UNDECIDED - ask the candidate (ask_candidate):\n");
     for (const a of asked) log(`  ${a.ref}  ${shown(a.company)} / ${shown(a.title)}\n`);
+  }
+  const unread = args.events ? [] : asked.flatMap((a) => a.archived_applications ?? []);
+  if (unread.length) {
+    log("Before asking about the archived ones, call get_application_events with "
+      + `applicationIds ${dumps(unread, { ascii: true })} (at most 100 a call, limit 100), save the answers `
+      + "of every page as one JSON list and run this `match` again with --events <that file>.\n");
   }
   if (suspected.length || crossCompany.length) {
     log(`${suspected.length} suspected-duplicate group(s) -> `
@@ -580,6 +597,11 @@ export const program: Program = {
         { flags: ["--verdicts"], required: true },
         { flags: ["--candidates"], required: true, help: "the saved get_my_applications answers" },
         { flags: ["--batch"], help: "the triage.mts batch, for company, title and description" },
+        {
+          flags: ["--events"],
+          help: "the saved get_application_events answers for the archived_applications of an earlier `match`: one that "
+            + "was applied to or declined before it was archived is a duplicate, not a question",
+        },
         ...describeOptions(
           "{\"<vacancy id>\": \"description\"}, inline or a file path, for tracked records with no readable page, "
           + "read with get_vacancy",

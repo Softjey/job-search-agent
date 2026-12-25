@@ -217,6 +217,7 @@ title added.
 ```bash
 node $C/check.mts match --verdicts /tmp/verdicts.json --batch /tmp/batch.clustered.json \
         --candidates /tmp/candidates.json [--descriptions /tmp/descriptions.json] \
+        [--events /tmp/events.json] \
         -o /tmp/verdicts.checked.json
 ```
 
@@ -244,6 +245,17 @@ Then it matches the keepers against the pipeline, strongest evidence first:
 | `description` ≥ 0.85 containment, same company, no seniority conflict | flipped — whatever the titles say |
 | title similarity ≥ 0.70 and description ≥ 0.30, or an identical title with descriptions that disagree | **`UNDECIDED`** with a question naming the tracked record |
 | `company + title`, only when a description is missing on either side | flipped |
+| any of the flips above, but the record is `ARCHIVED` and nobody decided on it | **`UNDECIDED`** with a question naming the record, its status and its note |
+
+**An archived record is not a verdict.** Most are offers that expired before the
+candidate applied, and the same job seen again may be open again. So such a match
+is asked about, and its application ids are listed as `archived_applications`.
+Before asking, call `get_application_events` with those ids (at most 100 a call,
+`limit: 100`), save the answers of every page as one JSON list and run the same
+`match` again with `--events <that file>`: a record that was applied to, or
+declined right before it was archived, flips after all. A gateway archive (its note
+starts with `gateway:`) always flips, and so does the keeper when another,
+unarchived record of the same job exists.
 
 **Titles alone never settle it.** Until 2026-09-16 the last row was the only
 resemblance check, and two keepers already applied to were saved again: iTeamly
@@ -271,7 +283,8 @@ than stopping, which would leave every verdict unwritten.
 An `UNDECIDED` from this step is listed under `ask_candidate` and is written
 nowhere by `route`. Put the question to the candidate. On "same job", set it
 `NOT_INTERESTED` with the duplicate note below; on "different job", restore
-`SAVED`.
+`SAVED`. A question about an archived job asks something else, whether they want
+it now that it is posted again: yes is `SAVED`, although it is the same job.
 
 Each flip gets a note naming what it duplicates, its status, and the
 fact that it *passed* the gates:

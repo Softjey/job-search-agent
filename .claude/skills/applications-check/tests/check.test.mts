@@ -280,10 +280,12 @@ describe("match", () => {
     vacancy: { id: "old", companyName: "Acme", title: "Software Developer", link: "https://onetap.work/job/x-old/", ...vacancy },
     ...over,
   });
-  type Setup = { duplicates?: object[]; applications?: Application[]; descriptions?: object | null; batch?: object };
+  type Setup = {
+    duplicates?: object[]; applications?: Application[]; descriptions?: object | null; batch?: object; events?: unknown;
+  };
 
   const run = async (verdict: object, setup: Setup = {}) => {
-    const { duplicates = [], applications = [tracked()], descriptions = { old: "" }, batch = {} } = setup;
+    const { duplicates = [], applications = [tracked()], descriptions = { old: "" }, batch = {}, events } = setup;
     const f = files();
     const result = await capture(() => matchKeepers({
       verdicts: f.save("verdicts.json", [verdict]),
@@ -297,6 +299,7 @@ describe("match", () => {
       }),
       candidates: f.save("cands.json", { Acme: { total: applications.length, applications } }),
       descriptions: descriptions && f.save("desc.json", descriptions),
+      events: events === undefined ? null : f.save("events.json", events),
       cache: null, workers: 6, no_fetch: true, out: f.path("out.json"),
     }));
     const written = result.code === 0 ? readJsonFile(f.path("out.json")) as Record<string, unknown>[] : [];
@@ -342,6 +345,92 @@ describe("match", () => {
     const byId = await run({ ref: "linkedin:123456789", verdict: "SAVED", company: "Acme" },
       { applications: [tracked({ notes: "LinkedIn 123456789" }, { companyName: "Apex" })] });
     expect(byId.report.hits[0].matched_by).toBe("linkedin job id");
+  });
+
+  describe("an archived record", () => {
+    const EXPIRED = "2026-11-01: expired (expiresAt 2026-10-30) - not applied.";
+    const archived = (notes: string | null = EXPIRED, vacancy: object = {}) => tracked({ status: "ARCHIVED", notes }, vacancy);
+    const KEEPER = { ref: "onetap:new", verdict: "SAVED", reason: "Fits." };
+    const moved = (fromStatus: string | null, toStatus: string) => ({ events: [{ applicationId: "app1", fromStatus, toStatus }] });
+
+    it("becomes a question when the job is open again", async () => {
+      const { first, report } = await run(KEEPER, { applications: [archived()], descriptions: { old: TEXT } });
+      expect(first).toMatchObject({ verdict: "UNDECIDED", was: "SAVED" });
+      for (const part of ["do you want it now?", "Acme / Software Developer", "[ARCHIVED]", EXPIRED]) expect(first?.question).toContain(part);
+      expect(report).toMatchObject({ duplicates_found: 0, possible_duplicates: 1 });
+    });
+
+    it("becomes a question on the same link too", async () => {
+      const { first } = await run(KEEPER, { applications: [archived(null, { link: "https://onetap.work/job/x-new/" })] });
+      expect(first?.verdict).toBe("UNDECIDED");
+    });
+
+    it("does not hide another record of the job that was applied to", async () => {
+      const applied = { ...tracked({ id: "app2", status: "APPLIED", vacancyId: "sent" }, { id: "sent" }) };
+      const { first } = await run(KEEPER, { applications: [archived(), applied], descriptions: { old: TEXT, sent: TEXT } });
+      expect(first).toMatchObject({ verdict: "NOT_INTERESTED", duplicate: true });
+      expect(first?.reason).toContain("as APPLIED");
+    });
+
+    it("still flips when it was archived for its gateway", async () => {
+      const { first } = await run(KEEPER, { applications: [archived("gateway: jobleads.com, skipped by policy (paid)")] });
+      expect(first?.verdict).toBe("NOT_INTERESTED");
+    });
+
+    it("is named before weaker lookalikes and after a question already open, whatever their length", async () => {
+      const other = tracked({ id: "app2", vacancyId: "other" }, { id: "other", title: "Software Developer II", link: "l".repeat(900) });
+      const long = { ref: "onetap:new", verdict: "UNDECIDED", question: "Q".repeat(980) };
+      const { first } = await run(long, { applications: [other, archived()], descriptions: { old: TEXT, other: "" } });
+      expect(first?.question).toContain(EXPIRED);
+      expect(String(first?.question).length).toBeLessThanOrEqual(1000);
+    });
+
+    it("stays a question when a dismissal was taken back before it was archived", async () => {
+      const events = [
+        { applicationId: "app1", fromStatus: "SAVED", toStatus: "ARCHIVED", createdAt: "2026-11-03" },
+        { applicationId: "app1", fromStatus: null, toStatus: "NOT_INTERESTED", createdAt: "2026-11-01" },
+        { applicationId: "app1", fromStatus: "NOT_INTERESTED", toStatus: "SAVED", createdAt: "2026-11-02" },
+      ];
+      expect((await run(KEEPER, { applications: [archived()], events: [{ events }] })).first?.verdict).toBe("UNDECIDED");
+    });
+
+    it.each([
+      [{ total: 120, ...moved("SAVED", "ARCHIVED") }, "1 of 120 events"], [null, "as they came"], [{ content: [] }, "as they came"],
+    ])("refuses a history file that is partial or something else: %j", async (events, message) => {
+      expect((await run(KEEPER, { applications: [archived()], events })).code).toContain(message);
+    });
+
+    it.each(["APPLIED", "REJECTED", "NOT_INTERESTED", "INTERVIEW"])("still flips when it was once %s", async (status) => {
+      const { first } = await run(KEEPER, { applications: [archived()], events: moved(status, "ARCHIVED") });
+      expect(first?.verdict).toBe("NOT_INTERESTED");
+    });
+
+    // The envelope and fields as get_application_events really answers them.
+    it.each([
+      ["was already archived when history began", [[null, "ARCHIVED", "BACKFILL"]], "UNDECIDED"],
+      ["was declined before history began and archived later",
+        [[null, "NOT_INTERESTED", "BACKFILL"], ["NOT_INTERESTED", "ARCHIVED", "WEB"]], "NOT_INTERESTED"],
+    ])("reads a real answer for a record that %s", async (_, moves, verdict) => {
+      const events = moves.map(([fromStatus, toStatus, source], i) => ({
+        id: `e${i}`, applicationId: "app1", vacancyId: "old", fromStatus, toStatus, source, createdAt: `2026-11-0${i + 1}T10:00:00.000Z`,
+      }));
+      const { first } = await run(KEEPER, { applications: [archived()], events: [{ total: events.length, events }] });
+      expect(first?.verdict).toBe(verdict);
+    });
+
+    it("says which history to read before asking, only while it is unread", async () => {
+      const unread = await run(KEEPER, { applications: [archived()] });
+      expect(unread.first?.question).toContain("(application history not checked)");
+      expect(unread.err).toContain('get_application_events with applicationIds ["app1"]');
+      const read = await run(KEEPER, { applications: [archived()], events: { total: 0, events: [] } });
+      expect(read.first?.question).toContain("with no known application");
+      expect(read.err).not.toContain("get_application_events");
+    });
+
+    it("stays a question when its history holds only the save", async () => {
+      const { first } = await run(KEEPER, { applications: [archived()], events: moved("SAVED", "ARCHIVED") });
+      expect(first?.verdict).toBe("UNDECIDED");
+    });
   });
 
   it("refuses to go on while a tracked record has no description", async () => {

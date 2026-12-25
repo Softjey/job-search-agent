@@ -1,6 +1,6 @@
 import { exit } from "../../job-triage/lib/cli.mts";
 import { dumps, has, readJson, required } from "../../job-triage/lib/json.mts";
-import { firstChars, lstrip, shown } from "../../job-triage/lib/text.mts";
+import { compareText, firstChars, lstrip, shown } from "../../job-triage/lib/text.mts";
 
 type Text = string | null | undefined;
 type Salary = { min?: number | null; max?: number | null; currency?: Text; period?: Text };
@@ -147,6 +147,38 @@ export function flattenCandidates(payload: unknown): { applications: Application
     take(payload, null);
   }
   return { applications: [...byId.values()], truncated };
+}
+
+type StatusEvent = { applicationId: string; fromStatus?: Text; toStatus?: Text; createdAt?: Text };
+
+const APPLIED_ONCE = new Set<Text>(["APPLIED", "REJECTED", "TEST_TASK", "INTERVIEW", "OFFER_MADE", "HIRED"]);
+
+/** Every event in the saved get_application_events answers: one answer, or a list of pages. */
+function statusEvents(saved: unknown): StatusEvent[] {
+  const answers = Array.isArray(saved) ? saved : [saved];
+  const events = answers.flatMap((answer) => (isObject(answer) && Array.isArray(answer.events) ? answer.events : answer));
+  if (!answers.length || !events.every((event) => isObject(event) && typeof event.applicationId === "string")) {
+    exit("--events must hold get_application_events answers as they came: one, or a list of pages");
+  }
+  const total = Math.max(0, ...answers.map((answer) => (isObject(answer) && typeof answer.total === "number" ? answer.total : 0)));
+  if (total > events.length) exit(`--events holds ${events.length} of ${total} events: fetch every page (limit=100, page=2, 3, ...)`);
+  return events as StatusEvent[];
+}
+
+/**
+ * Ids of the applications decided on before they were archived: applied to at any time, or
+ * declined by the candidate right before. A dismissal taken back since is not a decision.
+ */
+export function settledApplications(saved: unknown): Set<string> {
+  const settled = new Set<string>();
+  const archivedFrom = new Map<string, Text>();
+  const inOrder = statusEvents(saved).sort((a, b) => compareText(a.createdAt ?? "", b.createdAt ?? ""));
+  for (const { applicationId, fromStatus, toStatus } of inOrder) {
+    if (APPLIED_ONCE.has(fromStatus) || APPLIED_ONCE.has(toStatus)) settled.add(applicationId);
+    if (toStatus === "ARCHIVED") archivedFrom.set(applicationId, fromStatus);
+  }
+  for (const [id, status] of archivedFrom) if (status === "NOT_INTERESTED") settled.add(id);
+  return settled;
 }
 
 export function refuseTruncated(truncated: object[]): void {

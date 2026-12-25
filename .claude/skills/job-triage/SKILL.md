@@ -653,7 +653,16 @@ The match reads descriptions, not just titles, because re-listed jobs come back
 under new titles. If it stops and lists tracked records with no readable
 description, fetch them with `get_vacancy` and re-run with `--descriptions`.
 A keeper that looks like a tracked record without being provably the same comes
-back `UNDECIDED` under `ask_candidate`. Ask the candidate before routing.
+back `UNDECIDED` under `ask_candidate`.
+
+An `ask_candidate` entry with `archived_applications` is not ready to ask
+about: the history of those applications decides first. Call
+`get_application_events` with those ids (at most 100 a call, `limit: 100`),
+save the answers of every page as one JSON list and run the same `match` again
+with `--events <that file>`. A job applied to, or declined right before it was
+archived, flips to `NOT_INTERESTED` there.
+
+Ask the candidate about whatever is still under `ask_candidate` before routing.
 
 Report every flip to the candidate. A keeper dropped silently is
 indistinguishable from a keeper that never existed.
