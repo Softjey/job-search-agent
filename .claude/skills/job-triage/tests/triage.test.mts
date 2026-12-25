@@ -382,7 +382,15 @@ describe("route", () => {
     expect(err).toContain("onetap:2 ('MAYBE'), linkedin:3 (None)");
   });
 
-  it.each(["", "   ", "PLACEHOLDER", "tbd", "TODO: check", "undecided for now", "not a verdict"])(
+  it.each([
+    "", "   ", "PLACEHOLDER", "tbd", "TODO: check", "undecided for now", "not a verdict", "placeholder note",
+    "UNDECIDED - not a verdict", "TBD, fill in later.", "TBD - need to look at salary", "TODO: check salary",
+    "TODO: уточнить зарплату", "TODO write reason", "This is a placeholder", "placeholder text", "still undecided",
+    "This is not a verdict", "UNDECIDED - verdict later",
+    "temporary placeholder", "placeholder until I read it", "UNDECIDED (see question)", "TODO ask the candidate",
+    "Gate 1 - TBD", "[TODO: check salary]", "**TBD** ask about visa",
+    "just a placeholder", "temp placeholder", "see question - undecided", "Gate 1a - TBD", "I am undecided",
+  ])(
     "is stopped by the note %j", async (note) => {
       const { result, code } = await run([
         { ref: "onetap:1", verdict: "SAVED", reason: "Fits." },
@@ -393,8 +401,16 @@ describe("route", () => {
     },
   );
 
-  it("is not stopped by a word that only contains a marker", async () => {
-    const { result } = await run([{ ref: "onetap:1", verdict: "NOT_INTERESTED", reason: "Gate 1 - Todoist API stack." }]);
+  it.each([
+    "Gate 1 - Todoist API stack.",
+    "Gate 3 - the posting's country is an unfilled placeholder.",
+    "Placeholder salary, Java only.",
+    "Gate 1 - a todo app in PHP.",
+    "Todo-app in PHP, no TS.",
+    "Salary TBD, Java only.",
+    "Undecided on remote: 'office 3 days a week' decides.",
+  ])("is not stopped by the real note %j", async (note) => {
+    const { result } = await run([{ ref: "onetap:1", verdict: "NOT_INTERESTED", reason: note }]);
     expect(updates(result)).toHaveLength(1);
   });
 

@@ -697,9 +697,10 @@ run. Never filter `route`'s output by hand to get the same effect. The LinkedIn
 ledger still records every verdict, which is a local file and not a dismissal.
 
 `route` exits non-zero, writing nothing, when a verdict it would write has an
-empty note or a placeholder one (`placeholder`, `tbd`, `todo`, `undecided`,
-`not a verdict`). An open question is `UNDECIDED` with a `question`, never a
-final status with a stand-in note.
+empty note or one that stands in for a reason (`placeholder`, `undecided for
+now`, `not a verdict`, anything that opens with `TBD:` or `TODO:`, or that opens
+with one of those words and quotes nothing). An open question is `UNDECIDED` with
+a `question`, never a final status with such a note.
 
 For a LinkedIn save, add to the verdict whatever the posting states —
 `keywords`, `workplaceType`, `experienceLevels`, `employmentTypes`, `salary`,

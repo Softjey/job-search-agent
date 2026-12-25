@@ -8,7 +8,7 @@ import { command, exit, log, print, runIfMain, runProgram, type Program } from "
 import { localDate, nowIso } from "./lib/dates.mts";
 import { dumps, readJson, readText, required } from "./lib/json.mts";
 import {
-  SPACE, WORD, WORD_END, WORD_START, charLength, compareText, firstChars, quoted, shown, sortedText, strip, stripChars,
+  SPACE, WORD, charLength, compareText, firstChars, quoted, shown, sortedText, strip, stripChars,
 } from "./lib/text.mts";
 import * as linkedin from "./sources/linkedin.mts";
 
@@ -564,9 +564,24 @@ export const FINAL_VERDICTS = ["SAVED", "NOT_INTERESTED", "UNREADABLE"] as const
 type FinalVerdict = (typeof FINAL_VERDICTS)[number];
 const isFinal = (verdict: unknown): verdict is FinalVerdict => FINAL_VERDICTS.some((v) => v === verdict);
 
-const PLACEHOLDER_NOTE = new RegExp(
-  `placeholder|${WORD_START}(?:tbd|todo|undecided)${WORD_END}|not a verdict`, "iu",
-);
+const PLACEHOLDER = /^(?:placeholder|tbd|todo|undecided)$/;
+/** "TBD: ...", "TODO - ...": what follows the label is still to be done, in whatever language. */
+const PLACEHOLDER_LABEL = /^(?:placeholder|tbd|todo|undecided)(?:\s*[:,.;]|\s+[-–—])|not a verdict/iu;
+/** What may stand next to a placeholder and still say nothing: "TODO: check", "undecided for now". */
+const FILLER = /^(?:a|add|am|check|currently|dummy|fill|for|i|in|is|just|later|note|now|question|reason|see|still|temp|temporary|text|the|this|verdict|write|yet)$/;
+/** Brackets, markup and "Gate 1 -" in front of what the note says. */
+const NOTE_LEAD = /^(?:[^\p{L}\p{N}]|gate\s*\d+[a-z]?(?![\p{L}\p{N}]))+/iu;
+/** Opens with a placeholder word, other than in "Todo-app", "todo list" or "Placeholder salary". */
+const PLACEHOLDER_OPENING = /^(?:placeholder|tbd|todo|undecided)(?![\p{L}\p{N}])(?!-\p{L}| +(?:app|list|salary)(?![\p{L}\p{N}]))/iu;
+
+/** Whether a note says nothing. A real reason may use these words too: "a todo app in PHP". */
+function isPlaceholderNote(note: string): boolean {
+  const said = note.replace(NOTE_LEAD, "");
+  if (PLACEHOLDER_LABEL.test(said)) return true;
+  if (PLACEHOLDER_OPENING.test(said) && !quotesIn(note).length) return true;
+  const words = note.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.some((w) => PLACEHOLDER.test(w)) && words.every((w) => PLACEHOLDER.test(w) || FILLER.test(w));
+}
 
 /** Fields a judge may set for a new onetap vacancy; the rest comes from the batch. */
 const VACANCY_FIELDS = [
@@ -641,7 +656,7 @@ function route(args: RouteArgs): void {
       continue;
     }
     if (verdict === "UNREADABLE" && !reason) reason = strip(item.unreadable || "");
-    if (!reason || PLACEHOLDER_NOTE.test(reason)) {
+    if (!reason || isPlaceholderNote(reason)) {
       badNotes.push({ ref, verdict, note: reason });
       continue;
     }

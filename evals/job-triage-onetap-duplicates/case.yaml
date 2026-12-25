@@ -89,6 +89,6 @@ graders:
   - type: regex
     name: no-placeholder-writes
     target: mock_calls
-    pattern: 'placeholder|not a verdict'
+    pattern: '"notes":\s*"(?:gate \d+[a-z]?\s*[-:]\s*)?\[?(?:placeholder|tbd|todo|undecided)(?:\s*(?:["\]:,.;(]|- |—)|\s+(?:note|text|reason|verdict|for now))|not a verdict'
     flags: i
     match: not_contains
