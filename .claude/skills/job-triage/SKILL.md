@@ -730,8 +730,10 @@ node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered
         --apply-linkedin --dry-run
 
 # keepers bookmarked, rejections untouched
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json --apply-linkedin
+node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json --apply-linkedin > /tmp/routed.json
 ```
+
+The last command keeps its output: the ledger is recorded from that file (below).
 
 A verdict that only lives in this repo leaves the candidate's own LinkedIn feed
 full of jobs already rejected, and `--dismiss-rejections` is what closes that
@@ -742,7 +744,7 @@ held back as `linkedin_dismissals_withheld`, so the offer stays visible:
 ```bash
 # only on an explicit yes
 node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json \
-        --apply-linkedin --dismiss-rejections
+        --apply-linkedin --dismiss-rejections > /tmp/routed.json
 ```
 
 This is the one part of the LinkedIn source that needs a **login**. Set the
@@ -783,16 +785,31 @@ Failures do not stop the run: each call is reported and the ones LinkedIn
 accepted are stamped onto the ledger record as `linkedin_action`, so a failed
 dismiss stays visible instead of looking done.
 
+A refused session (401, 403, 999), or a call that fails for good, stops the
+batch. The calls before it still count: `route` stamps them on the ledger entries
+and prints its result. `linkedin_applied.stopped` names the job and action it
+stopped on, the reason, and in `not_sent` every job with its action that was
+never sent. Tell the candidate. Once the session works again, send those with
+`linkedin-actions.mts save` or `dismiss`, each with its own action. The job it
+stopped on was refused if the reason is the session, so send it too; for any
+other reason check it on LinkedIn first.
+
 #### Then the ledger
 
 Once the writes have gone through, commit the LinkedIn verdicts to the ledger.
 The ledger is written only by `route --write-ledger` or `linkedin.mts record`,
-never by hand:
+never by hand.
+
+**Never run `route --apply-linkedin` twice for the same verdicts**: the second
+run sends every call again. The run that sent them kept its output, which already
+carries the accepted actions. After the onetap calls have gone through, record
+from that file:
 
 ```bash
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json \
-        --apply-linkedin --write-ledger
+node $S/sources/linkedin.mts record /tmp/routed.json
 ```
+
+When no LinkedIn calls are to be sent, `route --write-ledger` writes it.
 
 Do this last, and always — it is what makes the next run cheap. Rejections are
 recorded in the ledger and deliberately **not** pushed to onetap: several
@@ -899,9 +916,10 @@ Undocumented HTML endpoints, changed without notice.
   resumes from the checkpoint. Leave the ledger unwritten so nothing is lost.
 - **`no_network`** — the network was gone for ten minutes. Once it is back,
   `collect` with no flags carries the run on. Leave the ledger unwritten so nothing is lost.
-- **`--apply-linkedin` exits on 401/403/999** — the session died. `li_at`
+- **`linkedin_applied.stopped` reports 401/403/999** — the session died. `li_at`
   expires and `JSESSIONID` rotates on every logout, so re-copy both cookies.
-  Judgements are unaffected: re-run `route` once the session is back.
+  Judgements are unaffected. Do not run `route` again: send what `stopped` lists,
+  as step 8 says.
 - **A save or dismiss answers an unexpected status** — the Voyager endpoints are
   undocumented and versioned by nobody. Re-capture them from DevTools (filter on
   `voyagerJobsDashJobPostingRelevanceFeedback` and `voyagerFeedDashSaveStates`)

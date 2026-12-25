@@ -586,7 +586,10 @@ type RouteArgs = {
   write_ledger: boolean;
   saved_only: boolean;
 };
-type Applied = { results?: { job_id: string; action: string; ok?: boolean }[] };
+type Applied = {
+  results?: { job_id: string; action: string; ok?: boolean }[];
+  stopped?: { job_id: string; action: string; reason: string; not_sent: object[] };
+};
 
 function customVacancy(id: string, reason: string, item: Partial<Item>, v: Verdict): Record<string, unknown> {
   const payload: Record<string, unknown> = {
@@ -776,8 +779,11 @@ function route(args: RouteArgs): void {
     result.ledger_written = true;
   } else if (ledger.length) {
     result.ledger_pending = ledger;
-    log(`NOTE: ${ledger.length} LinkedIn verdicts NOT written to the ledger (pass --write-ledger once the onetap calls `
-      + "have gone through)\n");
+    const how = args.apply_linkedin && !args.dry_run
+      ? "save this output and run `linkedin.mts record <file>` once the onetap calls have gone through; "
+        + "running route again would send the LinkedIn calls again"
+      : "pass --write-ledger once the onetap calls have gone through";
+    log(`NOTE: ${ledger.length} LinkedIn verdicts NOT written to the ledger (${how})\n`);
   }
 
   print(dumps(result, { indent: 2 }));
@@ -794,7 +800,11 @@ function applyOnLinkedin(actions: LinkedinAction[], isDryRun: boolean): Applied 
   } catch {
     exit(`linkedin actions failed:\n${out}\n${err}`);
   }
-  if (code !== 0) log("NOTE: some LinkedIn actions failed — see linkedin_applied\n");
+  const { stopped } = applied;
+  if (stopped) {
+    log(`NOTE: LinkedIn stopped at the ${stopped.action} of job ${stopped.job_id}: ${stopped.reason}\n`
+      + `  ${stopped.not_sent.length} more LinkedIn calls were not sent — see linkedin_applied.stopped\n`);
+  } else if (code !== 0) log("NOTE: some LinkedIn actions failed — see linkedin_applied\n");
   return applied;
 }
 

@@ -4,7 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import { gunzipSync } from "node:zlib";
 import * as dataDir from "../data-dir.mts";
-import { command, exit, log, print, runIfMain, runProgram, type Program } from "../lib/cli.mts";
+import { Exit, command, exit, log, print, runIfMain, runProgram, type Program } from "../lib/cli.mts";
 import { HttpError, NetworkError, type Request, type Response } from "../lib/http.mts";
 import { dumps, has } from "../lib/json.mts";
 import { shown, strip, stripChars } from "../lib/text.mts";
@@ -394,21 +394,48 @@ const BATCHES = {
   unsave: { label: "unsave", act: saveState(false), pause: PAUSE },
 } satisfies Record<string, Batch>;
 
-/** Apply one action across job ids, one at a time, and report each. */
-async function runBatch(session: Session, jobIds: string[], { label, act, pause }: Batch): Promise<Result[]> {
+type Step = { job_id: string; action: string };
+/** Where a batch ended early. Nothing was sent for the steps in `not_sent`. */
+type Stopped = Step & { reason: string; not_sent: Step[] };
+type Outcome = { results: Result[]; stopped: Stopped | null };
+
+const stepsOf = ({ label }: Batch, jobIds: string[]): Step[] => jobIds.map((job_id) => ({ job_id, action: label }));
+
+/**
+ * Apply one action across job ids, one at a time, and report each.
+ *
+ * A call that fails for good ends the batch, but never loses it: LinkedIn has
+ * already carried out the calls before it, and the caller has to record them.
+ */
+async function runBatch(session: Session, jobIds: string[], batch: Batch): Promise<Outcome> {
+  const { label, act, pause } = batch;
   const results: Result[] = [];
   for (const [i, jobId] of jobIds.entries()) {
     if (i) await polite(pause);
-    const result = await act(session, jobId);
+    let result: Result;
+    try {
+      result = await act(session, jobId);
+    } catch (error) {
+      log(`  [${i + 1}/${jobIds.length}] ${label} ${jobId}: STOPPED\n`);
+      if (error instanceof Error && !(error instanceof Exit)) log(`${error.stack}\n`);
+      const reason = error instanceof Exit ? String(error.code) : error instanceof Error ? error.message : String(error);
+      return { results, stopped: { job_id: jobId, action: label, reason, not_sent: stepsOf(batch, jobIds.slice(i + 1)) } };
+    }
     results.push(result);
     const mark = "dry_run" in result ? "dry" : result.ok ? "ok" : "FAILED";
     log(`  [${i + 1}/${jobIds.length}] ${label} ${jobId}: ${mark}\n`);
   }
-  return results;
+  return { results, stopped: null };
 }
 
 const countFailed = (results: Result[]): number => results.filter((r) => !("dry_run" in r) && !r.ok).length;
 const printJson = (data: JsonObject): void => print(dumps(data, { indent: 2, ascii: true }));
+
+function report(summary: JsonObject, { results, stopped }: Outcome): void {
+  printJson({ results, ...summary, ...(stopped ? { stopped } : {}) });
+  if (stopped) exit(stopped.reason);
+  if (countFailed(results)) exit(1);
+}
 
 // --------------------------------------------------------------------------
 // commands
@@ -434,10 +461,9 @@ async function check(args: GlobalArgs): Promise<void> {
 }
 
 const actOnJobs = (batch: Batch) => async (args: GlobalArgs & { job_ids: string[] }): Promise<void> => {
-  const results = await runBatch(openSession(args), args.job_ids, batch);
-  const failed = countFailed(results);
-  printJson({ results, done: results.length - failed, failed });
-  if (failed) exit(1);
+  const outcome = await runBatch(openSession(args), args.job_ids, batch);
+  const failed = countFailed(outcome.results);
+  report({ done: outcome.results.length - failed, failed }, outcome);
 };
 
 /**
@@ -471,13 +497,18 @@ async function apply(args: GlobalArgs & { json_file: string | null }): Promise<v
 
   log(`linkedin: ${toSave.length} to save, ${toDismiss.length} to dismiss, ${skipped.length} left alone\n`);
   const session = openSession(args);
-  const results = await runBatch(session, toSave, BATCHES.save);
-  if (toSave.length && toDismiss.length) await polite(SAVE_PAUSE);
-  results.push(...await runBatch(session, toDismiss, BATCHES.dismiss));
-
-  const failed = countFailed(results);
-  printJson({ results, skipped, saved: toSave.length, dismissed: toDismiss.length, failed });
-  if (failed) exit(1);
+  const outcome = await runBatch(session, toSave, BATCHES.save);
+  if (outcome.stopped) {
+    outcome.stopped.not_sent.push(...stepsOf(BATCHES.dismiss, toDismiss));
+  } else {
+    if (toSave.length && toDismiss.length) await polite(SAVE_PAUSE);
+    const { results, stopped } = await runBatch(session, toDismiss, BATCHES.dismiss);
+    outcome.results.push(...results);
+    outcome.stopped = stopped;
+  }
+  report({
+    skipped, saved: toSave.length, dismissed: toDismiss.length, failed: countFailed(outcome.results),
+  }, outcome);
 }
 
 const jobsCommand = (name: string, help: string, batch: Batch) =>
