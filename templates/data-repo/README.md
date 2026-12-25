@@ -13,6 +13,7 @@ its root: clone this repo there, or make `data` a symlink to it.
 | `criteria.md` | my rules for judging a vacancy and every decision that set a precedent (`job-triage`) |
 | `linkedin/filters.json` | the saved LinkedIn search |
 | `linkedin/ledger.json` | every LinkedIn job already judged, with verdict and reason |
+| `linkedin/collected.json` | up to when LinkedIn was collected, and the days no run covered |
 | `linkedin/session.json` | LinkedIn cookies for save and dismiss (git-ignored, optional) |
 | `skills.csv` | skill ratings 0–5, the source `resume-blocks` writes a resume from |
 | `CV_Base.html` | the base resume with the `[Position placeholder]`, `[Summary placeholder]` and `[skills placeholder]` placeholders |

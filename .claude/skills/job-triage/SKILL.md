@@ -230,15 +230,19 @@ none of these questions. Otherwise ask the candidate — one `AskUserQuestion`
 call, only the questions that apply to this run's sources:
 
 0. **LinkedIn window.** Read it first: `node $S/sources/linkedin.mts ledger`
-   gives `last_judged_at` (the last run) and `default_window`. Offer
+   gives `collected_through` (the last run over every query), `uncollected`
+   (dates no run covered) and `default_window`. Offer
    **"since the last run (N days, from DD.MM)" (recommended)** — no flag, the
-   default — then **7 days** (`--max-age-days 7`) and a number of their own.
+   default; "since the uncollected days" when `origin` says so — then **7 days** (`--max-age-days 7`) and a number of their own.
    When the default is capped at the configured window (`origin` starts with
    `config:` and the last run is older than that window), say so: it does not
    reach back to the last run either. When the candidate's pick is shorter than
    the time since the last run, name the dates it leaves out in the question
    itself ("7 days skips 10.11–04.12; nothing from those dates will be
-   collected"), so they choose with the full picture.
+   collected"), so they choose with the full picture. When `uncollected` holds
+   dates `default_window` does not reach, name them too: `--max-age-days` wide
+   enough collects them, and `node $S/sources/linkedin.mts dismiss-gaps` stops
+   reporting them, only when the candidate says they do not want those days.
 1. **Description fetches** (LinkedIn): 1, 2 (recommended) or 3 workers →
    `--workers` in step 1. Reads send no cookies, so the account is never
    exposed; but the IP is the one the candidate's browser uses, and LinkedIn
@@ -366,12 +370,19 @@ LinkedIn itself:
   any card dated before midnight N days ago (LinkedIn occasionally slips an
   older one in). The extra day is because `f_TPR` counts seconds back from now
   and the cutoff counts from midnight; without it the boundary day is cut short.
-- **No flag** is `--max-age-days` of the days since the latest `judged_at` in
-  `linkedin/ledger.json`, but never wider than the window in
-  `linkedin/filters.json` (`defaults.timePosted`, 30 days today, synced from
-  onetap). An empty ledger, or a last run older than that, uses the configured
-  window as it is. A run that stopped before anything was judged leaves no
-  mark, so the next window is wider, not narrower.
+- **No flag** is `--max-age-days` of the days since the moment up to which every
+  query was collected (`linkedin/collected.json`), or since an older gap still in
+  reach, but never wider than the window in `linkedin/filters.json`
+  (`defaults.timePosted`, 30 days today, synced from onetap). With nothing
+  collected yet, or a last run older than that, it is the configured window as it
+  is. Only a finished run over every query moves that moment: a verdict, a
+  stopped run, or one narrowed with `--query`, `--location`, `--keyword` or
+  `--max-pages` does not, and neither does a run whose every search came back
+  empty. A finished run thrown away with postings still unjudged is taken back,
+  so they come back with the next run. The same holds when its snapshot is gone:
+  `cache/linkedin-collect/` deleted, or the data repo opened on another machine. A `maxPages` in `filters.json` is the
+  candidate's own limit: what lies past it counts as collected, since a wider
+  window returns the same newest postings first.
 - The window is settled when the run starts and kept in the checkpoint: a
   resumed run collects the same window, however much was judged in between.
 - **A gap warning.** When the window starts after the last run — an explicit
@@ -379,7 +390,9 @@ LinkedIn itself:
   window — the log
   prints `WARNING: the window leaves a gap…` with the dates, the status shows
   it, and the snapshot carries `window_gap: {from, to}`. The run goes on — the
-  choice was the candidate's — but the gap goes in the report (step 10).
+  choice was the candidate's — but the gap goes in the report (step 10). It stays
+  in `collect-status` and `ledger` as `uncollected` until a run covers it or
+  `dismiss-gaps` drops it, and the next default window reaches back to it.
 
 `--dry-run` on `sources/linkedin.mts search` shows the `f_TPR` each query will
 send before anything is spent.
@@ -859,7 +872,7 @@ never report a file that was not written. The report covers:
 - after `merge --partial`, how many postings are `unjudged` and come back next run
 - after `route --saved-only`, the `withheld` verdicts, as not written
 - the LinkedIn window that was collected, and any `window_gap` from the collect
-  summary: the dates after the last run that were not collected
+  summary or `uncollected` dates from `collect-status`: what was not collected
 
 ### When the candidate corrects a verdict
 

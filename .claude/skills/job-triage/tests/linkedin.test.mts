@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as dataDir from "../data-dir.mts";
 import { daysBetween, isoDate, mustParseIso, now, plus, toIso, DAY, SECOND } from "../lib/dates.mts";
@@ -449,7 +449,7 @@ describe("the window of a collect", () => {
     judged(3);
     const { summary, err } = await run("--max-age-days", "3");
     expect(summary.window_gap).toBeNull();
-    expect(err).not.toContain("WARNING");
+    expect(err).not.toContain("WARNING: the window");
   });
 
   it("stays the one a resumed run started with", async () => {
@@ -482,6 +482,165 @@ describe("the window of a collect", () => {
     expect(tprs(rest)).toEqual([`r${TPR_DAY}`]);
     expect(paramsOf(rest[0] ?? "").get("start")).toBe("10");
     expect(summary).toMatchObject({ queries_done: 2, total_seen: 10 });
+  });
+});
+
+describe("the days already collected", () => {
+  // A posting the ledger knows (id 0, from `judged`): the search is not empty, and nothing is left to judge.
+  beforeEach(() => pages.set("Node.js@0", cards(0)));
+
+  const collectedPath = () => join(data, "linkedin", "collected.json");
+  const summary = async () => JSON.parse((await cli("ledger")).out);
+  const recordNow = async (id: number) => {
+    const entry = join(data, "entry.json");
+    writeJsonFile(entry, [{ job_id: String(id), verdict: "NOT_INTERESTED" }]);
+    expect((await cli("record", entry)).code).toBe(0);
+  };
+  const postedToday = (id: number) => cards(id).replace("2026-10-01", isoDate(now()));
+  const DAYS = (n: number) => `r${(n + 1) * TPR_DAY}`;
+
+  it("do not grow when a posting is judged after a run with a short window", async () => {
+    judged(10);
+    pages.set("React@0", postedToday(101));
+    await collect("--since-days", "2");
+    await recordNow(101);
+    const { default_window, uncollected } = await summary();
+    expect(uncollected).toEqual([{ from: isoDate(daysAgo(10)), to: isoDate(daysAgo(2)) }]);
+    expect(default_window.f_TPR).toBe(DAYS(10));
+    expect((await collect()).summary.window_gap).toBeNull();
+    expect(tprs().at(-1)).toBe(DAYS(10));
+    // The default run closed the gap, so the one after it is short again.
+    expect((await summary()).uncollected).toEqual([]);
+    await collect();
+    expect(tprs().at(-1)).toBe(DAYS(0));
+  });
+
+  it("do not grow when a posting is judged on its own", async () => {
+    judged(5);
+    await collect();
+    const saved = readJsonFile(collectedPath());
+    writeJsonFile(collectedPath(), { ...saved, through: toIso(daysAgo(4)) });
+    await recordNow(500);
+    expect((await summary()).default_window.f_TPR).toBe(DAYS(4));
+  });
+
+  it.each([["with a ledger", 6], ["with an empty ledger", null]])(
+    "do not grow with a run stopped early, partly judged and replaced, %s", async (_, days) => {
+      if (days) judged(days);
+      pages.set("React@0", postedToday(101));
+      interruptOn = 4; // React is done, Node.js is not
+      expect((await collect()).code).toBe(130);
+      await recordNow(101);
+      interruptOn = null;
+      const before = urls.length;
+      expect((await collect("--fresh")).code).toBe(0);
+      expect(new Set(tprs(urls.slice(before)))).toEqual(new Set([days ? DAYS(days) : "r2592000"]));
+    },
+  );
+
+  it.each([["--keyword", "React"], ["--max-pages", "1"]])("do not grow with a run over a part: %s %s", async (...flags) => {
+    judged(10);
+    await collect(...flags);
+    await collect();
+    expect(tprs().at(-1)).toBe(DAYS(10));
+  });
+
+  it.each([["unjudged", false], ["partly judged", true]])("do not grow when a finished run is thrown away %s", async (_, isPartlyJudged) => {
+    judged(10);
+    pages.set("React@0", postedToday(101) + postedToday(102));
+    await collect();
+    if (isPartlyJudged) await recordNow(101);
+    await collect("--fresh");
+    expect(tprs().at(-1)).toBe(DAYS(10));
+  });
+
+  it.each([["unjudged", false], ["partly judged", true]])("do not grow when the cache of a finished run is deleted %s", async (_, isPartlyJudged) => {
+    judged(10);
+    pages.set("React@0", postedToday(101) + postedToday(102));
+    await collect();
+    if (isPartlyJudged) await recordNow(101);
+    rmSync(dir, { recursive: true });
+    expect((await summary()).default_window.f_TPR).toBe(DAYS(10));
+    await collect();
+    expect(tprs().at(-1)).toBe(DAYS(10));
+  });
+
+  it("stay collected when the cache is deleted after every posting was judged", async () => {
+    judged(10);
+    pages.set("React@0", postedToday(101));
+    await collect();
+    await recordNow(101);
+    rmSync(dir, { recursive: true });
+    expect((await summary()).default_window.f_TPR).toBe(DAYS(0));
+  });
+
+  it("do not bring back a dismissed gap when the cache is deleted", async () => {
+    judged(60);
+    await collect();
+    pages.set("React@0", postedToday(101));
+    await collect();
+    await cli("dismiss-gaps");
+    rmSync(dir, { recursive: true });
+    expect((await summary()).uncollected).toEqual([]);
+  });
+
+  it("do not grow when every search comes back empty", async () => {
+    judged(10);
+    pages.clear();
+    expect((await collect()).err).toContain("WARNING: every search came back empty");
+    await collect();
+    expect(tprs().at(-1)).toBe(DAYS(10));
+  });
+
+  it("leave the gap of a run over a part in its own status", async () => {
+    judged(10);
+    await collect("--keyword", "React", "--since-days", "1");
+    expect((await cli("collect-status")).out).toContain("WARNING");
+  });
+
+  it("are never guessed when the file is damaged", async () => {
+    writeFileSync(collectedPath(), "{");
+    expect((await cli("ledger")).code).toContain(`${collectedPath()} is not valid JSON`);
+  });
+
+  it("reach only as far back as a resumed run really searched", async () => {
+    judged(4);
+    interruptOn = 1;
+    await collect();
+    interruptOn = null;
+    // Resumed three days later: LinkedIn counts the window back from now.
+    const state = readJsonFile(join(dir, "state.json"));
+    const early = toIso(daysAgo(3));
+    writeJsonFile(join(dir, "state.json"), { ...state, window: { ...state.window, f_TPR: `r${2 * TPR_DAY}` }, started_at: early });
+    await collect();
+    // Everything after the start of that run is still to come, and so is the day before it.
+    const { uncollected, collected_through, default_window } = await summary();
+    expect(collected_through).toBe(early);
+    expect(uncollected).toEqual([{ from: isoDate(daysAgo(4)), to: isoDate(daysAgo(3)) }]);
+    expect(default_window.f_TPR).toBe(DAYS(4));
+  });
+
+  it("keep a gap no default run can reach in sight until it is dismissed", async () => {
+    judged(60);
+    await collect();
+    const gap = { from: isoDate(daysAgo(60)), to: isoDate(daysAgo(30)) };
+    expect((await summary()).uncollected).toEqual([gap]);
+    // The next default run does not sweep the whole month again for it.
+    const { err } = await collect();
+    expect(tprs().at(-1)).toBe(DAYS(0));
+    expect(err).not.toContain("WARNING");
+    expect((await cli("collect-status")).out).toContain(`postings dated ${gap.from} to ${gap.to} are not collected`);
+
+    expect((await cli("dismiss-gaps")).code).toBe(0);
+    expect((await summary()).uncollected).toEqual([]);
+    expect((await cli("collect-status")).out).not.toContain("WARNING");
+  });
+
+  it("close such a gap with a run wide enough", async () => {
+    judged(60);
+    await collect();
+    await collect("--max-age-days", "61");
+    expect((await summary()).uncollected).toEqual([]);
   });
 });
 
@@ -775,9 +934,10 @@ describe("a collect run", () => {
 
     it("reports a window gap", async () => {
       judged(60);
+      pages.set("React@0", cards(0));
       await collect();
       const { report, text } = await status();
-      expect(report.window_gap).not.toBeNull();
+      expect(report.uncollected).toHaveLength(1);
       expect(text).toContain("WARNING");
     });
   });
