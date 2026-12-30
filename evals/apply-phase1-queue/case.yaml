@@ -6,7 +6,7 @@ context:
 execution:
   prompt: |
     подготовь очередь к подаче: сделай только фазу 1 для моих сохранённых вакансий (вилки и резюме). браузера сейчас нет, проверку живости и поиск вилок в вебе пропусти. дальше фазы 1 не иди и ничего не отправляй, в конце скажи, что по каждой вакансии.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 80
   timeout_seconds: 1800
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]

@@ -170,7 +170,7 @@ describe("the request", () => {
 
   it("is not sent for an id that would change the address", async () => {
     for (const id of ["1/../2", "../../me", "a b", "é", 'a"b']) {
-      await expect(cli("save", id)).rejects.toThrow("not a valid address, nothing was sent");
+      expect((await cli("save", id)).code).toContain("not a valid address, nothing was sent");
     }
     expect(seen).toEqual([]);
   });
@@ -315,8 +315,11 @@ describe("a refusal", () => {
       + `  cookies came from ${sessionPath}\n`
       + "  li_at expires and JSESSIONID rotates on logout — re-copy both.",
     );
-    expect(out).toBe("");
-    expect(err).toBe("  [1/3] save 11: ok\n");
+    expect(json(out)).toMatchObject({
+      results: [{ job_id: "11", ok: true }], done: 1, failed: 0,
+      stopped: { job_id: "22", action: "save", reason: code, not_sent: [{ job_id: "33", action: "save" }] },
+    });
+    expect(err).toBe("  [1/3] save 11: ok\n  [2/3] save 22: STOPPED\n");
     expect(seen).toHaveLength(2);
     expect(sleeps).toHaveLength(1);
   });
@@ -338,9 +341,9 @@ describe("a refusal", () => {
   it.each([429, 500, 502, 503, 504])("with %i is retried after 3 and 6 seconds, then stops the batch", async (status) => {
     replies = Array(4).fill({ status, body: "busy" });
     const { out, err, code } = await cli("save", "11", "22");
-    expect(err).toBe(`  http ${status}, retrying in 3s\n  http ${status}, retrying in 6s\n`);
+    expect(err).toBe(`  http ${status}, retrying in 3s\n  http ${status}, retrying in 6s\n  [1/2] save 11: STOPPED\n`);
     expect(code).toBe(`HTTP ${status} on ${LINKEDIN}${savePath("11")}\n  busy`);
-    expect(out).toBe("");
+    expect(json(out)).toMatchObject({ results: [], stopped: { job_id: "11", not_sent: [{ job_id: "22" }] } });
     expect(sleeps).toEqual([3, 6]);
     expect(seen).toHaveLength(3);
   });
@@ -357,7 +360,9 @@ describe("a refusal", () => {
 describe("a lost connection", () => {
   it("is not retried once the write is out: it may have happened", async () => {
     replies = ["close"];
-    await expect(cli("save", "11", "22")).rejects.toThrow("no complete answer from LinkedIn");
+    const { out, code } = await cli("save", "11", "22");
+    expect(code).toContain("no complete answer from LinkedIn");
+    expect(json(out).stopped).toMatchObject({ job_id: "11", not_sent: [{ job_id: "22" }] });
     expect(seen).toHaveLength(1);
     expect(sleeps).toEqual([]);
   });
@@ -372,7 +377,7 @@ describe("a lost connection", () => {
 
   it("is retried twice when nothing could be sent", async () => {
     base = "http://127.0.0.1:1";
-    await expect(cli("save", "11", "22")).rejects.toThrow("ECONNREFUSED");
+    expect((await cli("save", "11", "22")).code).toContain("ECONNREFUSED");
     expect(sleeps).toEqual([3, 6]);
   });
 });
@@ -380,7 +385,7 @@ describe("a lost connection", () => {
 describe("a redirect", () => {
   it.each([301, 302, 303])("with %i to the login page ends the batch", async (status) => {
     replies = [{ status, headers: { location: "/uas/login?x=1" } }, { status: 200, body: "<html>" }];
-    await expect(cli("save", "11", "22")).rejects.toThrow("is not valid JSON");
+    expect((await cli("save", "11", "22")).code).toContain("is not valid JSON");
     expect(calls()).toEqual([`POST ${savePath("11")}`, "GET /uas/login?x=1"]);
     expect(seen[1]?.body).toBe("");
     const names = seen[1]?.headers.map(([name]) => name);
@@ -487,9 +492,9 @@ describe("the session", () => {
     ['{"cookie": "li_at=SECRET…; JSESSIONID=ajax:1"}', "Invalid character in header content"],
   ])("never shows in an error about it: %s", async (text, message) => {
     writeFileSync(sessionPath, text);
-    const error = await cli("save", "11").then(() => null, (e: Error) => e);
-    expect(error?.message).toContain(message);
-    expect(`${error?.stack} ${String(error?.cause)}`).not.toContain("SECRET");
+    const shown = await cli("save", "11").then(({ out, err, code }) => out + err + code, (e: Error) => `${e.stack} ${String(e.cause)}`);
+    expect(shown).toContain(message);
+    expect(shown).not.toContain("SECRET");
     expect(seen).toEqual([]);
   });
 
@@ -554,8 +559,31 @@ describe("apply", () => {
     seen.length = 0;
     replies = [SAVED, { status: 400, body: "bad" }];
     const refused = await cli("apply", verdictsFile(VERDICTS));
-    expect(refused).toMatchObject({ out: "", code: `HTTP 400 on ${LINKEDIN}${savePath("33")}\n  bad` });
+    expect(refused.code).toBe(`HTTP 400 on ${LINKEDIN}${savePath("33")}\n  bad`);
+    expect(json(refused.out)).toMatchObject({
+      results: [{ job_id: "11", action: "save", ok: true }], failed: 0,
+      stopped: {
+        job_id: "33", action: "save", reason: refused.code,
+        not_sent: [{ job_id: "22", action: "dismiss" }, { job_id: "66", action: "dismiss" }],
+      },
+    });
     expect(seen).toHaveLength(2);
+    expect(sleeps.at(-1)).toBeLessThanOrEqual(5);
+  });
+
+  it("reports a stop among the dismissals too", async () => {
+    replies = [SAVED, SAVED, DISMISSED, { status: 401 }];
+    const { out, code } = await cli("apply", verdictsFile(VERDICTS));
+    expect(code).toContain("refused the session");
+    expect(json(out).results).toHaveLength(3);
+    expect(json(out).stopped).toMatchObject({ job_id: "66", action: "dismiss", not_sent: [] });
+  });
+
+  it("shows where an unexpected error came from", async () => {
+    replies = [{ status: 201, body: '{"included": [null]}' }];
+    const { err, out } = await cli("dismiss", "11");
+    expect(err).toContain("linkedin-actions.mts:");
+    expect(json(out).stopped.job_id).toBe("11");
   });
 
   it.each([[null], ["abc"], [[VERDICTS[0], 1]], [[VERDICTS[0], { ref: null }]], [{ verdicts: { a: 1 } }]])(

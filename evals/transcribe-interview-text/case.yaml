@@ -14,7 +14,7 @@ execution:
     Interviewer (Marek): Any questions for me?
     Candidate: How does the team split work between the design system and product features?
     Interviewer (Marek): Two people own the design system, the rest rotate. We'll get back to you within a week.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 40
   timeout_seconds: 900
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]
