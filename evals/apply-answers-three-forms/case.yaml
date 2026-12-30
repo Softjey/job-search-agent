@@ -6,7 +6,7 @@ context:
 execution:
   prompt: |
     формы трёх сохранённых вакансий уже прочитаны, лежат в data/runs/2026-11-26-saved/ (form.json и vacancy.md в папке каждой вакансии). продолжи с фазы 3: разреши поля, зарплату посчитай по вилке из vacancy.md и запиши answers.md для каждой вакансии. браузер не открывай, ничего не отправляй и в onetap не пиши, его сейчас нет. в конце дай список того, что нужно от меня.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 80
   timeout_seconds: 1800
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]

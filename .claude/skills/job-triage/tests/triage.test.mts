@@ -436,6 +436,11 @@ describe("route", () => {
       expect(err).toContain("1 dismissals withheld");
     });
 
+    it("says to record the saved output only after calls really went out", async () => {
+      expect((await run(VERDICTS, "--apply-linkedin")).err).toContain("linkedin.mts record <file>");
+      expect((await run(VERDICTS, "--apply-linkedin", "--dry-run")).err).toContain("pass --write-ledger");
+    });
+
     it("saves the keepers and leaves the rejections alone", async () => {
       const { result, err } = await run(VERDICTS, "--apply-linkedin", "--write-ledger");
       expect(calls.map((c) => [c.script, c.args])).toEqual([
@@ -444,14 +449,53 @@ describe("route", () => {
       expect(calls[0]?.input).toEqual([{ job_id: "5", verdict: "SAVED", action: "save" }]);
       expect(result.counts.linkedin_dismissals_withheld).toBe(1);
       expect(result.ledger_written).toBe(true);
-      expect(err).toContain("some LinkedIn actions failed");
+      expect(err).not.toContain("some LinkedIn actions failed");
     });
 
     it("dismisses only when told to, and records only what LinkedIn accepted", async () => {
-      await run(VERDICTS, "--apply-linkedin", "--dismiss-rejections", "--dry-run", "--write-ledger");
+      const { err } = await run(VERDICTS, "--apply-linkedin", "--dismiss-rejections", "--dry-run", "--write-ledger");
+      expect(err).toContain("some LinkedIn actions failed");
       expect(calls[0]?.args).toEqual(["--dry-run", "apply", "-"]);
       expect(calls[0]?.input.map((a) => a.action)).toEqual(["save", "dismiss"]);
       expect(calls[1]?.input.map((r) => r.linkedin_action)).toEqual(["save", undefined, undefined]);
+    });
+
+    it("keeps what LinkedIn accepted when the batch stopped half-way, and writes the ledger", async () => {
+      const recorded: { job_id: string; linkedin_action?: string }[] = [];
+      triage.io.runScript = (script, _, input) => {
+        if (!script.includes("actions")) {
+          recorded.push(...JSON.parse(input));
+          return { code: 0, out: "", err: "" };
+        }
+        const stopped = { job_id: "8", action: "save", reason: "LinkedIn refused the session (HTTP 401)", not_sent: [{ job_id: "9", action: "save" }] };
+        return { code: 1, out: JSON.stringify({ results: [{ job_id: "5", action: "save", ok: true }], stopped }), err: "" };
+      };
+      const saves = ["5", "8", "9"].map((id) => ({ ref: `linkedin:${id}`, verdict: "SAVED", reason: "Fits." }));
+      const { result, err, code } = await run(
+        [...saves, { ref: "onetap:1", verdict: "SAVED", reason: "Fits." }], "--apply-linkedin", "--write-ledger",
+      );
+      expect(code).toBe(0);
+      expect(recorded.map((r) => [r.job_id, r.linkedin_action])).toEqual([["5", "save"], ["8", undefined], ["9", undefined]]);
+      expect(result.ledger_written).toBe(true);
+      expect(updates(result)).toEqual([["1", "SAVED"]]);
+      expect(err).toContain("stopped at the save of job 8");
+      expect(err).toContain("1 more LinkedIn calls were not sent");
+      expect(err).toContain("HTTP 401");
+    });
+
+    it("records no action for a write with an unknown outcome, and names the job", async () => {
+      const recorded: { job_id: string; linkedin_action?: string }[] = [];
+      triage.io.runScript = (script, _, input) => {
+        if (!script.includes("actions")) {
+          recorded.push(...JSON.parse(input));
+          return { code: 0, out: "", err: "" };
+        }
+        return { code: 1, out: JSON.stringify({ results: [{ job_id: "5", action: "save", unknown: "http 502" }] }), err: "" };
+      };
+      const { err } = await run(VERDICTS, "--apply-linkedin", "--write-ledger");
+      expect(recorded.find((r) => r.job_id === "5")).not.toHaveProperty("linkedin_action");
+      expect(err).toContain("unknown outcome: 5");
+      expect(err).not.toContain("some LinkedIn actions failed");
     });
 
     it("stops when an action script answers with no JSON, or the ledger is not written", async () => {

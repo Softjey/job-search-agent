@@ -400,6 +400,9 @@ Hand the `job-triage` skill's `route` step the **checked** verdicts
 (`/tmp/verdicts.checked.json`, with the clustered batch as `--batch`), never the
 raw ones.
 
+The LinkedIn calls and the ledger follow job-triage step 8, which sends each call
+only once.
+
 ## When the candidate overrules
 
 A collapse or a flip is a duplicate call, not a judgement, so nothing goes into

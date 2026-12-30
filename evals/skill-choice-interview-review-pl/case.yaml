@@ -4,7 +4,7 @@ description: "An interview that already happened, retold in Polish, starts inter
 execution:
   prompt: |
     wczoraj miałem rozmowę techniczną w Kestrel Labs, omówmy, jak mi poszło, nagrania nie mam
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]

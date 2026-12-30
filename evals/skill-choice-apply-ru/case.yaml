@@ -4,7 +4,7 @@ description: "A request to apply to saved jobs starts apply-to-jobs, not the rea
 execution:
   prompt: |
     подайся на мои сохранённые вакансии
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]
