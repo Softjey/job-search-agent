@@ -81,9 +81,9 @@ order of 600-900 search requests at ~1.75s each. Check it with
                                    midnight N days ago
                 --since-days X     f_TPR of exactly X days, no cutoff; with
                                    both, f_TPR from this one
-                no flag            since the latest judged_at in the ledger,
+                no flag            since the last finished run over every query,
                                    as --max-age-days; capped at this window,
-                                   and this window when the ledger is empty
+                                   and this window when none finished yet
               Before 2026-12-12 --max-age-days only filtered locally, so a
               7-day ask paged the whole 30-day window: 1035 of 1917 cards
               were thrown away after being paged through.

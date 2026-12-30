@@ -43,6 +43,7 @@ Only Node's standard library. Run with node, no install step.`;
 
 const filtersPath = () => dataDir.resolve("linkedin", "filters.json");
 const ledgerPath = () => dataDir.resolve("linkedin", "ledger.json");
+const collectedPath = () => dataDir.resolve("linkedin", "collected.json");
 
 export const SEARCH_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search";
 const postingUrl = (jobId: string) => `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${jobId}`;
@@ -148,6 +149,17 @@ export type SearchWindow = {
   gap: Gap | null;
 };
 
+/** Days collected by no run, from one moment to another. */
+type Stretch = { from: string; to: string };
+/**
+ * Up to when LinkedIn was collected with every query, null when it never was, and the
+ * stretches before that which no run covered. Its own file, not a part of the ledger:
+ * a collect writes it while the ledger is being written by the judging.
+ */
+type Collected = { through: string | null; gaps: Stretch[]; pending?: Pending };
+/** The last run that counted, while its postings may still be unjudged: they live only in its snapshot. */
+type Pending = { snapshot: string; job_ids: string[]; before: Collected };
+
 type Position<Found = Map<string, Card>> = { start: number; stalled: number; found: Found };
 type Tally = { already_judged: number; stale: number };
 type Fingerprint = { queries: string[]; max_age_days: number | null; max_pages: number | null };
@@ -161,6 +173,10 @@ type State = {
   new: string[];
   tally: Tally;
   window?: SearchWindow;
+  /** The earliest moment every query searched so far reaches back to; null: no limit. */
+  reaches_back_to?: string | null;
+  /** The run is in collected.json, so a gap it left is reported from there. */
+  recorded?: boolean;
 };
 
 type RunFlags = {
@@ -682,12 +698,7 @@ function configWindowSeconds(filters: Filters): number | null {
   return Math.max(...seconds);
 }
 
-/**
- * When the last run judged anything: the latest `judged_at` in the ledger.
- *
- * That is "the last run". A run that collected but never got as far as
- * judging leaves no mark, so the next window is wider, never narrower.
- */
+/** When anything was last judged: the latest `judged_at` in the ledger. */
 function lastJudgedAt(ledger: Ledger): DateTime | null {
   let latest: DateTime | null = null;
   for (const record of Object.values(ledger.jobs ?? {})) {
@@ -698,6 +709,55 @@ function lastJudgedAt(ledger: Ledger): DateTime | null {
   }
   return latest;
 }
+
+/**
+ * What was collected so far. A data folder from before collected.json has only the
+ * ledger to go by; the first collect writes the file, and from then on a verdict
+ * no longer moves the next window.
+ */
+function loadCollected(ledger: Ledger): Collected {
+  if (existsSync(collectedPath())) {
+    // Never replaced by a fresh one: that would lose the gaps it holds.
+    const saved = readJsonIfValid<Collected>(collectedPath()) ?? exit(`${collectedPath()} is not valid JSON: repair or restore it`);
+    return standing(saved, ledger);
+  }
+  const last = lastJudgedAt(ledger);
+  return { through: last ? toIso(last) : null, gaps: [] };
+}
+
+const saveCollected = (collected: Collected): void => writeJsonAtomic(collectedPath(), collected);
+
+const isLeftUnjudged = ({ job_ids }: Pending, ledger: Ledger): boolean => job_ids.some((id) => !has(ledger.jobs ?? {}, id));
+
+/**
+ * The last run counts only while its postings are judged or can still be. With its
+ * snapshot gone (a deleted cache, another machine), its days are not collected.
+ */
+function standing(saved: Collected, ledger: Ledger): Collected {
+  const { pending } = saved;
+  return pending && !existsSync(pending.snapshot) && isLeftUnjudged(pending, ledger) ? pending.before : saved;
+}
+
+const isBefore = (a: string, b: string): boolean => mustParseIso(a).us < mustParseIso(b).us;
+const earlier = (a: string, b: string): string => (isBefore(b, a) ? b : a);
+const later = (a: string, b: string): string => (isBefore(a, b) ? b : a);
+
+/** `collected` plus a run over every query that covered `from` (null: everything) to `to`. */
+function withRun({ through, gaps }: Collected, from: string | null, to: string): Collected {
+  // A run carried on days later with a short window can reach back to a moment after its own start.
+  const start = from && earlier(from, to);
+  const open = through && isBefore(through, to) ? [...gaps, { from: through, to }] : gaps;
+  return {
+    through: through ? later(through, to) : to,
+    gaps: open.flatMap((gap) => [
+      ...(start ? [{ from: gap.from, to: earlier(gap.to, start) }] : []),
+      { from: later(gap.from, to), to: gap.to },
+    ]).filter((gap) => isBefore(gap.from, gap.to)),
+  };
+}
+
+/** The dates of a stretch, both included. */
+const datesOf = ({ from, to }: Stretch) => ({ from: isoDate(mustParseIso(from)), to: isoDate(plus(mustParseIso(to), -1)) });
 
 /** The dates a window starting at the latest of `starts` leaves out after
  *  `lastRun`, or null when it reaches back far enough. */
@@ -723,28 +783,33 @@ const tprSeconds = (tpr: string) => Number(tpr.slice(1));
  *   --since-days X     f_TPR of exactly X days (fractional), no cutoff. With
  *                      --max-age-days as well, f_TPR comes from this flag
  *                      and the cutoff from the other.
- *   neither            since the last run: N = whole days since the latest
- *                      `judged_at` in the ledger, as --max-age-days N — but
- *                      never wider than filters.json's window, and with an
- *                      empty ledger that window as configured.
+ *   neither            since the last run: N = whole days since the moment up
+ *                      to which every query was collected (`Collected`), or
+ *                      since the oldest gap before it that filters.json's
+ *                      window still reaches, as --max-age-days N — but never
+ *                      wider than that window, and when nothing was collected
+ *                      yet that window as configured.
  *
  * A window that starts after the last run carries `gap`: the dates it
  * skips — an explicit one shorter than the time since, or the default capped
  * at the configured window. The run warns and goes on.
  */
 function resolveWindow(
-  sinceDays: number | null, maxAgeDays: number | null, filters: Filters, ledger: Ledger, now = currentTime(),
+  sinceDays: number | null, maxAgeDays: number | null, filters: Filters, { through, gaps }: Collected, now = currentTime(),
 ): SearchWindow {
-  const last = lastJudgedAt(ledger);
-  const window: SearchWindow = {
-    origin: null, f_TPR: null, cutoff: null, last_run: last ? toIso(last) : null, gap: null,
-  };
+  let last = through ? mustParseIso(through) : null;
+  const window: SearchWindow = { origin: null, f_TPR: null, cutoff: null, last_run: through, gap: null };
   if (sinceDays === null && maxAgeDays === null) {
     const configured = configWindowSeconds(filters);
     if (last === null) {
-      window.origin = "config: the ledger is empty";
+      window.origin = "config: nothing was collected yet";
       return window;
     }
+    // A gap past the configured window stays reported, but is not worth a full sweep on every run.
+    const reach = configured === null ? null : plus(now, -configured * SECOND);
+    const start = gaps.filter((gap) => !reach || mustParseIso(gap.to).us > reach.us)
+      .map((gap) => gap.from).reduce(earlier, toIso(last));
+    last = mustParseIso(start);
     const days = daysBetween(last, now);
     if (configured !== null && (days + 1) * 86400 >= configured) {
       window.origin = `config: ${days} days since the last run is past the configured window`;
@@ -752,7 +817,8 @@ function resolveWindow(
       window.gap = windowGap(last, [plus(now, -configured * SECOND)]);
       return window;
     }
-    window.origin = `since the last run (${days} days)`;
+    window.origin = start === through ? `since the last run (${days} days)`
+      : `since the uncollected days from ${isoDate(last)} (${days} days)`;
     window.f_TPR = `r${(days + 1) * 86400}`;
     window.cutoff = toIso(ageCutoff(days, now));
     return window;
@@ -778,6 +844,14 @@ function explicitGap(window: SearchWindow, last: DateTime | null, now: DateTime)
     window.f_TPR ? plus(now, -tprSeconds(window.f_TPR) * SECOND) : null,
     window.cutoff ? mustParseIso(window.cutoff) : null,
   ]);
+}
+
+/** The earliest moment a query sent at `now` finds postings from; null when there is no limit. */
+function windowStart({ f_TPR, cutoff }: SearchWindow, filters: Filters, now: DateTime): string | null {
+  const seconds = f_TPR ? tprSeconds(f_TPR) : configWindowSeconds(filters);
+  if (seconds === null) return cutoff;
+  const start = toIso(plus(now, -seconds * SECOND));
+  return cutoff ? later(start, cutoff) : start;
 }
 
 /**
@@ -886,7 +960,7 @@ async function search(args: SearchArgs): Promise<void> {
   const filters = loadFilters();
   const { queries, collapsed } = selectQueries(args, filters);
   const ledger = loadLedger();
-  const window = resolveWindow(args.since_days, args.max_age_days, filters, ledger);
+  const window = resolveWindow(args.since_days, args.max_age_days, filters, loadCollected(ledger));
   applyWindow(queries, window);
   log(`${describeWindow(window)}\n`);
   warnGap(window);
@@ -1356,6 +1430,7 @@ type CollectReport = {
   unjudged: number;
   window: string | null;
   window_gap: Gap | null;
+  uncollected: Stretch[];
   flags: object | null;
   sleep_guard: string | null;
   detached: boolean | null;
@@ -1382,6 +1457,9 @@ function collectReport(paths: CollectPaths, now = currentTime()): CollectReport 
   const phase = phaseOf(savedStatus, savedState);
   const status = savedStatus ?? {};
   const state = savedState ?? {};
+
+  const saved = readJsonIfValid<Collected>(collectedPath());
+  const collected = saved && standing(saved, readJsonIfValid<Ledger>(ledgerPath()) ?? { jobs: {} });
 
   const total = state.fingerprint?.queries?.length ?? 0;
   const done = state.searched?.length ?? 0;
@@ -1412,7 +1490,9 @@ function collectReport(paths: CollectPaths, now = currentTime()): CollectReport 
     in_snapshot: snapshot?.jobs?.length ?? 0,
     unjudged: unjudgedIn(snapshot),
     window: state.window ? describeWindow(state.window) : null,
-    window_gap: state.window?.gap ?? null,
+    // Once a run is recorded as collected, a gap it left is one of the uncollected stretches.
+    window_gap: state.recorded && collected ? null : state.window?.gap ?? null,
+    uncollected: (collected?.gaps ?? []).map(datesOf),
     flags: status.flags ? flagsOnDisk(status.flags) : null,
     sleep_guard: status.sleep_guard ?? null,
     detached: status.detached ?? null,
@@ -1458,6 +1538,7 @@ function headline(r: CollectReport): string {
 function formatReport(r: CollectReport): string {
   const duration = (seconds: number | null) => (seconds === null ? "?" : fmtDuration(seconds));
   const lines: string[] = [];
+  const gaps = r.uncollected.map(({ from, to }) => `  WARNING: postings dated ${from} to ${to} are not collected`);
   if (r.state === "none") {
     lines.push("LinkedIn collect: no run.");
   } else {
@@ -1481,7 +1562,7 @@ function formatReport(r: CollectReport): string {
     if (r.log) lines.push(`  log: ${r.log}`);
     if (r.log_tail?.length) lines.push("  last lines of the log:", ...r.log_tail.map((line) => `    ${line}`));
   }
-  lines.push("next:", ...r.next.map((step) => `  ${step.do}: ${step.command}`));
+  lines.push(...gaps, "next:", ...r.next.map((step) => `  ${step.do}: ${step.command}`));
   return lines.join("\n");
 }
 
@@ -1541,8 +1622,17 @@ function prepareLaunch(args: CollectArgs, paths: CollectPaths): "new" | "resume"
   return "resume";
 }
 
-/** Clear the folder for a new run. The last log is kept once, as .1. */
+/**
+ * Clear the folder for a new run. The last log is kept once, as .1.
+ *
+ * A finished run with postings still unjudged leaves no mark: its days count as not
+ * collected again, or those postings would be lost with the snapshot. The ledger
+ * skips the judged ones.
+ */
 function discardRun(paths: CollectPaths): void {
+  const pending = readJsonIfValid<Collected>(collectedPath())?.pending;
+  // Taken back now: the next run may write a snapshot at the same place.
+  if (pending?.snapshot === absolute(paths.out) && isLeftUnjudged(pending, loadLedger())) saveCollected(pending.before);
   for (const path of [paths.state, paths.jobs, paths.out, paths.status]) rmSync(path, { force: true });
   if (existsSync(paths.log)) renameSync(paths.log, `${paths.log}.1`);
 }
@@ -1698,7 +1788,7 @@ function openState(args: CollectArgs, paths: CollectPaths, queries: Query[]): St
  * taken — the queries still to run use it, the finished ones stand.
  */
 function settleWindow(saved: SearchWindow | undefined, args: CollectArgs, filters: Filters): SearchWindow {
-  if (!saved) return resolveWindow(args.since_days, args.max_age_days, filters, loadLedger());
+  if (!saved) return resolveWindow(args.since_days, args.max_age_days, filters, loadCollected(loadLedger()));
   if (args.since_days === null) return saved;
   const tpr = sinceDaysTpr(args.since_days);
   if (tpr === saved.f_TPR) return saved;
@@ -1748,6 +1838,10 @@ async function collectRun(
   const state = openState(args, paths, queries);
   const window = settleWindow(state.window, args, filters);
   state.window = window;
+  if (state.reaches_back_to === undefined) {
+    state.reaches_back_to = windowStart(window, filters, mustParseIso(state.started_at));
+  }
+  if (!existsSync(collectedPath())) saveCollected(loadCollected(loadLedger()));
   applyWindow(queries, window);
   log(`${describeWindow(window)}\n`);
   warnGap(window);
@@ -1852,6 +1946,10 @@ async function collectRun(
       const resume = state.current?.name === q.name ? state.current : null;
       log(resume ? `${label} (resuming at start=${resume.start})\n` : `${label}\n`);
 
+      // LinkedIn counts the window back from each request, so a query sent days after the
+      // run started does not reach as far back as the first ones did.
+      const reach = windowStart(window, filters, currentTime());
+      if (reach) state.reaches_back_to = state.reaches_back_to ? later(state.reaches_back_to, reach) : reach;
       let cards: Card[] = [];
       try {
         cards = await runSearch(q, {
@@ -1894,7 +1992,20 @@ async function collectRun(
     saveState();
     result = writeOutput();
   }
-  if (result.complete) return { result, reason: "done", detail: null };
+  if (result.complete) {
+    const isWhole = !args.query && !args.location && !args.keyword && !args.max_pages;
+    if (isWhole && !seen.size) {
+      log("WARNING: every search came back empty, so its days do not count as collected. Check the session and the filters.\n");
+    } else if (isWhole) {
+      const { pending: _, ...before } = loadCollected(loadLedger());
+      const after = withRun(before, state.reaches_back_to ?? null, state.started_at);
+      const ids = result.jobs.map((j) => j.job_id);
+      saveCollected(ids.length ? { ...after, pending: { snapshot: absolute(paths.out), job_ids: ids, before } } : after);
+      state.recorded = true;
+      saveState();
+    }
+    return { result, reason: "done", detail: null };
+  }
   return { result, reason: stop.reason ?? "stopped", detail: stop.detail };
 }
 
@@ -1939,10 +2050,26 @@ function ledgerSummary(args: { saved: boolean }): void {
   }
   const counts = new Map<string, number>();
   for (const { verdict = "?" } of jobs) counts.set(verdict, (counts.get(verdict) ?? 0) + 1);
-  const window = resolveWindow(null, null, loadFilters(), ledger);
+  const collected = loadCollected(ledger);
+  const lastJudged = lastJudgedAt(ledger);
   print(dumps({
-    total: jobs.length, by_verdict: counts, last_judged_at: window.last_run, default_window: window,
+    total: jobs.length,
+    by_verdict: counts,
+    last_judged_at: lastJudged ? toIso(lastJudged) : null,
+    collected_through: collected.through,
+    uncollected: collected.gaps.map(datesOf),
+    default_window: resolveWindow(null, null, loadFilters(), collected),
   }, { indent: 2, ascii: true }));
+}
+
+/** The candidate does not want the uncollected days: stop reporting and searching them. */
+function dismissGaps(): void {
+  const collected = loadCollected(loadLedger());
+  const { pending } = collected;
+  saveCollected({
+    ...collected, gaps: [], ...(pending ? { pending: { ...pending, before: { ...pending.before, gaps: [] } } } : {}),
+  });
+  print(dumps({ dismissed: collected.gaps.map(datesOf) }, { indent: 2 }));
 }
 
 const SELECTION: Option[] = [
@@ -1974,8 +2101,8 @@ export const program: Program = {
         {
           flags: ["--max-age-days"], type: "int",
           help: "search LinkedIn's last N+1 days (f_TPR) and drop cards dated before midnight N days ago. Default: since "
-            + "the last run (latest judged_at in the ledger), capped at filters.json's window; the configured window when "
-            + "the ledger is empty",
+            + "the last run over every query (linkedin/collected.json), capped at filters.json's window; the configured "
+            + "window when nothing was collected yet",
         },
         {
           flags: ["--since-days"], type: "float",
@@ -2057,6 +2184,11 @@ export const program: Program = {
       positionals: [{ name: "onetap_filters", count: "one", help: "a saved get_my_filters response" }],
       options: [{ flags: ["--dry-run"], kind: "switch", help: "show the diff without writing" }],
       run: syncFilters,
+    }),
+    command({
+      name: "dismiss-gaps",
+      help: "forget the days no run collected, when the candidate does not want them",
+      run: dismissGaps,
     }),
     command<{ saved: boolean }>({
       name: "ledger",
