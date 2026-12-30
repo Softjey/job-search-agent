@@ -92,7 +92,7 @@ call in the sandbox fails with `E2BIG`: the sandbox adds a deny rule per path it
   kept. Reports go to `evals/results/` (git-ignored).
 
 A single run gives no signal: the agent and the LLM judge both vary between runs. Compare
-pass rates over several runs, with the same model (`claude-sonnet-5-5`, set in each
+pass rates over several runs, with the same model (`claude-sonnet-5-6`, set in each
 `case.yaml`).
 
 ## Data

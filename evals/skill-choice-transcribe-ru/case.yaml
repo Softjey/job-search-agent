@@ -4,7 +4,7 @@ description: "An interview recording starts transcribe-interview, not import-sto
 execution:
   prompt: |
     вот запись вчерашнего собеса ~/Downloads/call-2026-12-03.m4a, расшифруй пожалуйста, там я и рекрутер
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]

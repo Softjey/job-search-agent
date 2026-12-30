@@ -6,7 +6,7 @@ context:
 execution:
   prompt: |
     before I start a new apply run: what from my earlier runs is still waiting on me, and what do I need to answer? no browser right now, don't apply to anything and don't change any statuses. just tell me.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 60
   timeout_seconds: 1500
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]
