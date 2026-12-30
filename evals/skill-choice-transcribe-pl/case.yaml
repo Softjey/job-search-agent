@@ -4,7 +4,7 @@ description: "An interview recording, handed over in Polish, starts transcribe-i
 execution:
   prompt: |
     oto nagranie wczorajszej rozmowy rekrutacyjnej ~/Downloads/call-2026-12-03.m4a, rozpisz je proszę, jestem tam ja i rekruterka
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]
