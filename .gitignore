@@ -29,6 +29,9 @@ dist/
 skills.csv.bak
 skills.csv.tmp
 
+# the headless browser's profile while a PDF is printed
+/.tmp/
+
 # claude plugin eval reports, and the marker of the copy evals/run.sh makes
 /evals/results/
 .eval-copy

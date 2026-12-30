@@ -9,8 +9,7 @@ CV → cover letter → questions.
 **E-mail magic link instead of a password.** The authentication step takes only
 an e-mail (or "Continue with Google") and sends "Sign in and continue your
 application to <Company>" from `noreply@join.com`, valid 60 minutes. No account
-is created and no password is typed — finish it per `SKILL.md` § Finishing an
-application that verifies by e-mail.
+is created and no password is typed — finish it per `SKILL.md` `reference/accounts.md`.
 
 **Do not rebuild the link from the Gmail connector's text.** The connector
 decodes quoted-printable a second time, so every `=XY` with valid hex is eaten:

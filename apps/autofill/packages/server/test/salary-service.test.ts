@@ -37,6 +37,24 @@ describe('SalaryService', () => {
     if (r.status === 'quote') expect(r.quote.amount).toBeLessThanOrEqual(38000);
   });
 
+  it.each([
+    ['Expected rate (PLN/hour)', 'hour', 'b2b-net'],
+    ['Salary (EUR/year)', 'year', 'b2b-net'],
+    ['Compensation per annum', 'year', 'b2b-net'],
+    ['Oczekiwana stawka netto / h', 'hour', 'b2b-net'],
+    ['Expected salary, gross monthly (UoP)', 'month', 'uop-gross'],
+    ['Expected salary (net B2B or gross UoP)', 'month', 'b2b-net'],
+  ])('reads the unit of "%s"', async (label, period, basis) => {
+    expect(await service.quote(field(label))).toMatchObject({
+      status: 'quote',
+      quote: { unit: { period, basis } },
+    });
+  });
+
+  it('hands a daily rate back instead of typing a monthly figure', async () => {
+    expect(await service.quote(field('Expected daily rate'))).toMatchObject({ status: 'error' });
+  });
+
   it('refuses to quote under the floor (exit 3) and says so', async () => {
     const r = await service.quote(field('Expected salary'), {
       min: 18000,

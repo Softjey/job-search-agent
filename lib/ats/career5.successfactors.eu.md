@@ -10,7 +10,7 @@ typo host (`careers.enttdata-solutions.com`); swap it for the real one.
 **The application form creates a candidate account.** Email, retype email,
 "Choose Password", "Retype Password" and a required "Terms of Use: Read and accept
 the data privacy statement" sit inside the same form as the questions, and
-"Apply" creates the account. Per SKILL.md § Portals that require an account, fill
+"Apply" creates the account. Per SKILL.md `reference/accounts.md`, fill
 everything else and leave password, terms and the Apply click to the user.
 
 **CV upload goes through a dialog.** Click the "Upload a Resume" tile by
@@ -46,7 +46,7 @@ requested directly** (it needs the click's session), and the real application st
 matches Simplify's `*.sapsf.eu/career?*` pattern and Simplify shows "Sign In & Autofill", but
 `loginFlowRequired=true` means a **candidate account is needed first**: sign in with the saved
 login, or create the account with the Applier extension's **Create account** button (SKILL.md
-§ Portals that require an account), not with Simplify's "Sign In & Autofill".
+`reference/accounts.md`), not with Simplify's "Sign In & Autofill".
 
 
 ## Account creation through the Applier extension — verified 2026-10-01 (career55.sapsf.eu)

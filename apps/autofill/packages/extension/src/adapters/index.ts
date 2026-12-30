@@ -44,4 +44,14 @@ export function pickAdapter(url: URL, doc?: Document): SiteAdapter | null {
   );
 }
 
+/** Where to open a vacancy: the form's own page when the ATS keeps it apart from the posting. */
+export function formAddress(posting: string): string {
+  const url = new URL(posting);
+  for (const a of ADAPTERS) {
+    const form = a.formUrl?.(url);
+    if (form) return form.href;
+  }
+  return posting;
+}
+
 export type { SiteAdapter, WidgetGroup };

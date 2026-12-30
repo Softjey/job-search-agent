@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FieldDescriptor } from '@applier/protocol';
 import { createApp } from '../src/app';
 import type { Resolver } from '../src/legacy/resolver';
+import { AnswerSheet } from '../src/services/answer-sheet';
 import { CommandBus } from '../src/services/command-bus';
 import { CredsService } from '../src/services/creds-service';
 import { CvService } from '../src/services/cv-service';
@@ -21,6 +22,7 @@ const app = createApp({
   cvs: new CvService(resolver),
   creds: new CredsService(),
   bus: new CommandBus(),
+  sheets: new AnswerSheet(resolver),
 });
 
 const post = (headers: Record<string, string>, body: unknown) =>

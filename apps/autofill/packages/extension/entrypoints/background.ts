@@ -22,6 +22,7 @@ import {
   type SubmitResult,
 } from '@applier/protocol';
 import type { ZodType } from 'zod';
+import { formAddress } from '../src/adapters';
 import { solveCaptcha } from '../src/captcha/solve';
 import { loadSettings } from '../src/passwords/settings';
 
@@ -276,7 +277,7 @@ class PageError extends Error {}
 async function runCommand(command: Command): Promise<unknown> {
   switch (command.op) {
     case 'open-and-fill': {
-      const tab = await browser.tabs.create({ url: command.url, active: false });
+      const tab = await browser.tabs.create({ url: formAddress(command.url), active: false });
       const tabId = tab.id;
       if (tabId === undefined) throw new Error('Chrome opened no tab.');
       await waitComplete(tabId, 30_000);

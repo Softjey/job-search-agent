@@ -13,7 +13,7 @@ execution:
     Frontend: React, Next.js, TypeScript, JavaScript, Redux, Zustand, Tailwind CSS, Storybook
     Backend & Data: Node.js (NestJS), REST API, GraphQL, PostgreSQL, Redis, Prisma ORM
     Engineering Practices: Code Reviews, Mentoring, Technical Leadership, CI/CD, Jest, Cypress
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]

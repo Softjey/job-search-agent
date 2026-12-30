@@ -69,6 +69,11 @@ export interface FillSummary {
   url: string;
   /** False when the page has no form (yet): wrong page, expired offer, an external ATS opened. */
   formOpen: boolean;
+  /**
+   * Why there is no form. Only `expired` says the offer is dead; the others say this page did
+   * not show one to us.
+   */
+  closed?: 'expired' | 'no-form' | 'no-apply-button' | 'apply-did-nothing';
   /** An external ATS opened in a new tab instead of an in-page form. */
   external?: string;
   filled: number;
@@ -80,8 +85,8 @@ export interface FillSummary {
   choices: { label: string; detail: string }[];
   /** The quote would be under the user's floor: do not submit. */
   belowFloor: boolean;
-  /** Every control: what became of it. */
-  fields: { label: string; status: string; note?: string }[];
+  /** Controls deliberately not touched (optional boxes, consents beyond this application). */
+  left: { label: string; why: string }[];
   /** Hand this back to `submit`. Absent when nothing was filled. */
   token?: string;
 }

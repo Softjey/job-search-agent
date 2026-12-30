@@ -92,7 +92,7 @@ call in the sandbox fails with `E2BIG`: the sandbox adds a deny rule per path it
   kept. Reports go to `evals/results/` (git-ignored).
 
 A single run gives no signal: the agent and the LLM judge both vary between runs. Compare
-pass rates over several runs, with the same model (`claude-sonnet-5-5`, set in each
+pass rates over several runs, with the same model (`claude-sonnet-5-6`, set in each
 `case.yaml`).
 
 ## Data
@@ -112,9 +112,9 @@ TypeScript engineer in Kraków. Nothing personal of a real candidate belongs her
   the quotes):
 
   ```sh
-  node .claude/skills/resume-render/render.mts fixtures/persona/Daniel_Nowak_CV.blocks.md \
+  node lib/render.mts fixtures/persona/Daniel_Nowak_CV.blocks.md \
     --base=fixtures/persona/CV_Base.html --out=/tmp/Daniel_Nowak_CV.html
-  node .claude/skills/resume-pdf/topdf.mts /tmp/Daniel_Nowak_CV.html --out=/tmp/Daniel_Nowak_CV.pdf --force
+  node lib/topdf.mts /tmp/Daniel_Nowak_CV.html --out=/tmp/Daniel_Nowak_CV.pdf --force
   cp /tmp/Daniel_Nowak_CV.pdf fixtures/persona/Daniel_Nowak_CV.pdf
   ```
 - `job-triage-data/criteria.md` and `auto-applier-data/profile.json` (both copied into `data/`), and

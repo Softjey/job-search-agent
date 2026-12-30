@@ -17,7 +17,7 @@ page ── content script ──▶ background worker ──▶ localhost serve
 - `packages/server` — Hono on `127.0.0.1:7357`. Delegates every decision to
   `lib/resolve-fields.mts`, so the agent and the
   extension never answer the same question differently. Also serves the tailored
-  CVs from `<resumeRepo>/out/SAVED/`.
+  CVs from `<resumeRepo>/out/` and `out/SAVED/`, the newest one of each vacancy.
 - Your `profile.json` and `apply-config.json` are not in this repo: they live in your
   private data repo, `data/` at the repo root (see the root `README.md`).
 - `packages/extension` — WXT + React (panel in a Shadow DOM). `src/core` is
@@ -53,15 +53,15 @@ claude mcp add --transport http applier-autofill http://127.0.0.1:7357/mcp   # C
 # Codex: already in .codex/config.toml
 ```
 
-| Tool                     | What it does                                                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `autofill_status`        | is an extension polling this server? call it first                                                                                                                             |
-| `autofill_open_and_fill` | opens the URL in a background tab, presses the offer's Apply when the form hides behind it (adapter `opener`), fills, attaches the CV. Returns a structured report and a token |
-| `autofill_fill`          | fills the form already showing in a tab (after the agent answered something)                                                                                                   |
-| `autofill_read_form`     | every control as the page shows it now: label, kind, required, value                                                                                                           |
-| `autofill_submit`        | presses the form's own submit button — needs the token of the last fill; refuses an invalid form or a quote under the floor; reports what the page did (`signal`)              |
-| `autofill_captcha`       | ticks a visible "I'm not a robot" box (reCAPTCHA v2, hCaptcha) in any tab with a real mouse; stops at a picture/audio challenge — see "Captcha checkbox" below                 |
-| `autofill_close_tab`     | closes a tab it opened                                                                                                                                                         |
+| Tool                     | What it does                                                                                                                                                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autofill_status`        | is an extension polling this server? call it first                                                                                                                                                                               |
+| `autofill_open_and_fill` | opens the URL in a background tab, presses the offer's Apply when the form hides behind it (adapter `opener`), fills, attaches the CV. Returns a structured report and a token                                                   |
+| `autofill_fill`          | fills the form already showing in a tab (after the agent answered something)                                                                                                                                                     |
+| `autofill_read_form`     | every control as the page shows it now: label, kind, required, value. With `sheet: "runs/<run-id>/<Company>_<vacancyId>"` it writes that folder's `answers.md` and returns only required fields still empty and answers to check |
+| `autofill_submit`        | presses the form's own submit button — needs the token of the last fill; refuses an invalid form or a quote under the floor; reports what the page did (`signal`)                                                                |
+| `autofill_captcha`       | ticks a visible "I'm not a robot" box (reCAPTCHA v2, hCaptcha) in any tab with a real mouse; stops at a picture/audio challenge — see "Captcha checkbox" below                                                                   |
+| `autofill_close_tab`     | closes a tab it opened                                                                                                                                                                                                           |
 
 **Who may call it.** `/mcp` answers only a client with a loopback `Host`, **no `Origin` header**
 (every browser fetch from a web page carries one) and `Content-Type: application/json` (which a
@@ -78,7 +78,9 @@ means nothing visibly happened and must not be retried blindly.
 
 **Adding an adapter that can do this.** Beyond `scope`/`label`, give it `opener(doc)` (the offer
 page's Apply button, when the form opens behind it), `submitButton(root)` and `submitted(doc)`.
-`core/open-form.ts` handles the swallowed first click and the "Apply opened another tab" case.
+`core/open-form.ts` handles the swallowed first click and the "Apply opened another tab" case. An ATS whose form
+is its own page (Lever `/apply`, Ashby `/application`) gives `formUrl(posting)` instead. When no form
+shows, the reply's `closed` says why; only `expired` means the offer is over.
 
 ## Captcha checkbox
 

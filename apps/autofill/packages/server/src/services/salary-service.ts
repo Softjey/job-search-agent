@@ -26,7 +26,13 @@ interface QuoteJson {
 export class SalaryService {
   async quote(field: FieldDescriptor, band?: SalaryBand): Promise<SalaryResult> {
     const text = `${field.label} ${(field.options ?? []).map((o) => o.label).join(' ')}`;
-    const args = ['--json', `--as=${periodOf(field.label)}`];
+    const period = periodOf(field.label);
+    if (period === 'day') {
+      return { status: 'error', message: 'the field asks for a daily rate: work it out by hand' };
+    }
+    const args = ['--json', `--as=${period}`];
+    const basis = basisOf(field.label);
+    if (basis) args.push(`--as-basis=${basis}`);
     if (band) {
       if (band.min !== undefined) args.push(`--min=${band.min}`);
       if (band.max !== undefined) args.push(`--max=${band.max}`);
@@ -54,12 +60,21 @@ export class SalaryService {
   }
 }
 
-const periodOf = (label: string): 'hour' | 'year' | 'month' =>
-  /hourly|per hour|godzin|\/h\b/i.test(label)
+const periodOf = (label: string): 'hour' | 'day' | 'year' | 'month' =>
+  /hourly|(per|an|\/)\s*(hour|hr)\b|godzin|\/\s*(h|godz)\b/i.test(label)
     ? 'hour'
-    : /annual|per year|rocz|yearly/i.test(label)
-      ? 'year'
-      : 'month';
+    : /daily|(per|a|\/)\s*day\b|day rate|dzienn|\/\s*(md|dzie[nń])\b|man-?day/i.test(label)
+      ? 'day'
+      : /annual|(per|a|\/)\s*(year|yr)\b|per annum|\bp\.a\.|yearly|rocz|\/\s*rok\b/i.test(label)
+        ? 'year'
+        : 'month';
+
+/** The contract form the label names. Both or neither: the script's own default stands. */
+const basisOf = (label: string): 'uop-gross' | 'b2b-net' | undefined => {
+  const gross = /\bgross\b|brutto|\buop\b|umow\S* o prac/i.test(label);
+  const net = /\bnet\b|\bnetto\b|\bb2b\b/i.test(label);
+  return gross === net ? undefined : gross ? 'uop-gross' : 'b2b-net';
+};
 
 const currencyOf = (text: string): string | undefined =>
   /\bEUR\b|€/.test(text)

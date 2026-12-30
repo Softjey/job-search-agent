@@ -114,7 +114,7 @@ One of these, as the user chose in § 1:
   salary numbers live) → `data/profile.json`. Read the file for any other old path.
 - `data/apply-config.json`: when resumes are built by this repo's skills,
   `paths.resumeRepo` is the absolute path of `data/`; finished PDFs are looked for in
-  `data/out/SAVED/<Company>_<vacancyId>-<Title>/`. With a single finished resume,
+  `data/out/<Company>_<vacancyId>-<Title>/` and under `data/out/SAVED/`. With a single finished resume,
   keep `paths.baseResume`.
 - `data/CLAUDE.md`: delete it if it is still there.
 

@@ -1,4 +1,5 @@
 import { clean } from '../core/text';
+import { withPath } from './form-url';
 import type { SiteAdapter } from './types';
 
 /**
@@ -12,6 +13,11 @@ export const lever: SiteAdapter = {
   matchPatterns: ['https://jobs.lever.co/*', 'https://jobs.eu.lever.co/*'],
   matches: (url) =>
     /^jobs(\.eu)?\.lever\.co$/.test(url.hostname) && /\/apply\/?$/.test(url.pathname),
+  formUrl: (posting) =>
+    /^jobs(\.eu)?\.lever\.co$/.test(posting.hostname) &&
+    /^\/[^/]+\/[0-9a-f-]{36}\/?$/.test(posting.pathname)
+      ? withPath(posting, 'apply')
+      : null,
   scope: (doc) =>
     doc.querySelector('#application-form') ?? doc.querySelector('form:has(input[name="email"])'),
   // Take only the question's own text, and keep the required mark in a form the planner reads.

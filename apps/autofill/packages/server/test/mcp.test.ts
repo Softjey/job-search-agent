@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import type { Resolver } from '../src/legacy/resolver';
+import { AnswerSheet } from '../src/services/answer-sheet';
 import { CommandBus } from '../src/services/command-bus';
 import { CredsService } from '../src/services/creds-service';
 import { CvService } from '../src/services/cv-service';
@@ -21,6 +25,7 @@ function setup() {
     cvs: new CvService(resolver),
     creds: new CredsService(),
     bus,
+    sheets: new AnswerSheet(resolver),
   });
   const rpc = (body: unknown, headers: Record<string, string> = {}) =>
     app.request('http://127.0.0.1:7357/mcp', {
@@ -167,6 +172,71 @@ describe('agent -> extension round trip', () => {
     const { rpc } = setup();
     const out = await (await rpc(call('autofill_status'))).json();
     expect(JSON.parse(out.result.content[0].text)).toEqual({ extensionConnected: false });
+  });
+});
+
+describe('autofill_read_form with a sheet', () => {
+  const DIR = 'runs/2026-01-01-test/Acme_vac1';
+  let data: string;
+  beforeEach(() => {
+    data = mkdtempSync(join(tmpdir(), 'applier-sheet-'));
+    mkdirSync(join(data, DIR), { recursive: true });
+    vi.stubEnv('APPLIER_DATA_DIR', data);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(data, { recursive: true, force: true });
+  });
+
+  const read = async (fields: unknown[]) => {
+    const { rpc, ext } = setup();
+    const pending = rpc(call('autofill_read_form', { tab: 7, sheet: DIR }));
+    await new Promise((r) => setTimeout(r, 10));
+    const { command } = await (await ext('/ext/next')).json();
+    await ext('/ext/result', { id: command.id, ok: true, data: fields });
+    return (await (await pending).json()).result;
+  };
+
+  it('writes every control and returns only what needs a look', async () => {
+    const out = await read([
+      { label: 'Email *', kind: 'email', required: true, value: 'x' },
+      { label: 'A | B', kind: 'text', required: false, value: 'typed by hand' },
+      { label: 'Phone', kind: 'tel', required: true, value: '' },
+      { label: 'Newsletter', kind: 'checkbox-group', required: false, value: '' },
+    ]);
+    expect(JSON.parse(out.content[0].text)).toEqual({
+      sheet: `${DIR}/answers.md`,
+      rows: 4,
+      requiredEmpty: ['Phone'],
+      check: [{ label: 'A | B', value: 'typed by hand', expected: 'x' }],
+    });
+    const sheet = readFileSync(join(data, DIR, 'answers.md'), 'utf8');
+    expect(sheet).toContain('| 1 | Email * | x | test |');
+    expect(sheet).toContain('| 2 | A \\| B | typed by hand | differs from test |');
+    expect(sheet).toContain('| 3 | Phone | left empty | — |');
+    expect(sheet).toContain('| 4 | Newsletter | left unticked | — |');
+  });
+
+  it('keeps the sheet when the page has no form any more', async () => {
+    await read([{ label: 'Email *', kind: 'email', required: true, value: 'x' }]);
+    const before = readFileSync(join(data, DIR, 'answers.md'), 'utf8');
+    expect((await read([])).isError).toBe(true);
+    expect(readFileSync(join(data, DIR, 'answers.md'), 'utf8')).toBe(before);
+  });
+
+  it('never overwrites a sheet the agent wrote, and refuses a path outside a run folder', async () => {
+    writeFileSync(join(data, DIR, 'answers.md'), 'by hand');
+    const { rpc } = setup();
+    for (const [sheet, message] of [
+      [DIR, /by hand/],
+      ['runs/../../etc_x', /must be runs/],
+      ['runs/2026-01-01-test/Gone_vac2', /run-folder/],
+    ] as const) {
+      const out = await (await rpc(call('autofill_read_form', { tab: 7, sheet }))).json();
+      expect(out.result.isError).toBe(true);
+      expect(out.result.content[0].text).toMatch(message);
+    }
+    expect(readFileSync(join(data, DIR, 'answers.md'), 'utf8')).toBe('by hand');
   });
 });
 

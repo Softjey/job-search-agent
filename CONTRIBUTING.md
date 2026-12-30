@@ -29,6 +29,14 @@ skill, re-run the evals it touches. The triage mocks are generated from
 
 ## Changing the code
 
+### Skill text
+
+`SKILL.md` is loaded whole and re-read on every turn of a run, so each kilobyte in it is paid for
+hundreds of times. It holds what every run needs. A part that only some runs reach (an account
+wall, a captcha, LinkedIn) goes in the skill's `reference/<topic>.md`; `SKILL.md` keeps the hard
+rule and the trigger that says when to read the file. `tests/skill-layout.test.mts` checks that
+every reference file is named by its skill and exists.
+
 A skill's `SKILL.md` says how to *run* it. This section says what to keep in mind when you
 *change* one. Each rule is here because breaking it once cost something.
 

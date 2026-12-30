@@ -22,7 +22,8 @@ With another repo, do not assume how it works — read its `README.md` and `.cla
 With a tailored resume, either way, establish:
 
 1. **Where finished PDFs land.** The autofill extension lists them from
-   `<resumeRepo>/out/SAVED/<Company>_<vacancyId>-<Title>/<any>.pdf`. If the repo uses a
+   `<resumeRepo>/out/<Company>_<vacancyId>-<Title>/<any>.pdf` and the same folders under
+   `out/SAVED/`, the newest one of each vacancy. If the repo uses a
    different layout, say so to the user and either point `AUTOFILL_RESUME_OUT` at the
    right folder or adapt its output; do not guess.
 2. **How to build one for a vacancy** (the command or skill that does it) — that is
@@ -32,7 +33,7 @@ With a tailored resume, either way, establish:
    (`data/apply-config.json`).
 
 Then run `node .claude/skills/apply-to-jobs/scripts/check-resume.mts`; it must say
-`mode: tailored` and, once one is built, find a PDF in `out/SAVED/`. Any other paths in
+`mode: tailored` and, once one is built, find a PDF in `out/` or `out/SAVED/`. Any other paths in
 `data/apply-config.json` (render scripts, base HTML) are the user's own notes for the agent,
 not read by the code — record only what you actually need.
 

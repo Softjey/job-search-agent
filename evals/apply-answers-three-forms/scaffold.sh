@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 cp -R "$repo/lib" ./lib && rm -rf ./lib/tests
 mkdir -p .claude/skills/apply-to-jobs
-for part in scripts browser; do
+for part in scripts browser reference; do
   cp -R "$repo/.claude/skills/apply-to-jobs/$part" ".claude/skills/apply-to-jobs/$part"
 done
 cp -R "$repo/fixtures/persona" ./data

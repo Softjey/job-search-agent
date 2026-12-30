@@ -1,5 +1,6 @@
 import type { SiteAdapter, WidgetGroup } from './types';
 import { clean } from '../core/text';
+import { withPath } from './form-url';
 
 /**
  * Ashby (jobs.ashbyhq.com/<tenant>/<job>/application) — see lib/ats/jobs.ashbyhq.com.md. React-
@@ -17,6 +18,11 @@ export const ashby: SiteAdapter = {
   // The posting itself has no form; the application is its own `/application` route.
   matches: (url) =>
     /^jobs(\.[a-z]+)?\.ashbyhq\.com$/.test(url.hostname) && /\/application\/?$/.test(url.pathname),
+  formUrl: (posting) =>
+    /^jobs(\.[a-z]+)?\.ashbyhq\.com$/.test(posting.hostname) &&
+    /^\/[^/]+\/[0-9a-f-]{36}\/?$/.test(posting.pathname)
+      ? withPath(posting, 'application')
+      : null,
   // Ashby renders no <form> element around its fields.
   scope: (doc) =>
     doc.querySelector('[class*="ashby-application-form-container"]') ?? doc.body ?? null,

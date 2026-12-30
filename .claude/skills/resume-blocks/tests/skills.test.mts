@@ -247,3 +247,16 @@ describe('command line', () => {
     assert.equal(cli(['frobnicate']).status, 2);
   });
 });
+
+describe('check reading the draft from stdin', () => {
+  it('takes "-" as the draft path', () => {
+    const r = json(['check', '-', 'React'], 'Frontend: React');
+    assert.equal(r.code, 0, r.stderr);
+  });
+});
+
+describe('names that are only a common suffix', () => {
+  it('are not matched to each other', () => {
+    assert.equal(rateOne('CSS').match, null);
+  });
+});

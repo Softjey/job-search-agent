@@ -6,20 +6,22 @@
  *
  *   node render.mts blocks.md                     — → data/out/<Position>/<resumeFileName>.html
  *   node render.mts blocks.md --company="Acme"    — company in the vacancy folder name
+ *   node render.mts blocks.md --vacancy=<id>      — → data/out/<Company>_<id>-<Position>/
  *   node render.mts blocks.md --out=cv.html       — custom path (- = stdout)
  *   node render.mts placeholders                  — which placeholders the base has
  *
  * Flags: --base=<path to the base html>, --force (overwrite an existing file)
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve, relative } from 'node:path';
+import { dirname, join, resolve, relative } from 'node:path';
+import { resolve as inData } from './data-dir.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, '../../..');
-const DEFAULT_BASE = resolve(ROOT, 'data/CV_Base.html');
-const DEFAULT_OUT_DIR = resolve(ROOT, 'data/out');
+const ROOT = resolve(HERE, '..');
+const DEFAULT_BASE = inData('CV_Base.html');
+const DEFAULT_OUT_DIR = inData('out');
 
 /** Placeholders of the base resume. Key — block section, value — the bracketed text. */
 export const PLACEHOLDERS = {
@@ -74,7 +76,8 @@ export function parseBlocks(text: string): Blocks {
     }
     if (!current) continue;
 
-    const line = stripMd(raw);
+    // a bulleted category must not carry its dash into the resume
+    const line = stripMd(raw).replace(/^[-–—•+]\s+/, '');
     if (line === '') {
       // an empty line closes a section; in skills — only once lines have started,
       // since an empty line between "**Skills:**" and the first category is perfectly normal
@@ -203,19 +206,44 @@ export function fill(base: string, blocks: Blocks) {
 
 // ─────────────────────────────────────────── file name
 
-export const slug = (s: string) => s
-  .normalize('NFKD')
-  .replace(/[^\w\s-]/g, '')
+const dashed = (s: string, drop: RegExp) => s
+  .replace(drop, '')
   .trim()
   .replace(/\s+/g, '-')
   .replace(/-+/g, '-')
   .slice(0, 60);
 
+/** A name with non-Latin letters keeps them, or two such companies would share one folder. */
+export const slug = (s: string) => (/(?!\p{Script=Latin})\p{L}/u.test(s)
+  ? dashed(s, /[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu)
+  : dashed(s.normalize('NFKD'), /[^\w\s-]/g));
+
+/**
+ * `<Company>_<vacancyId>`, the part of the folder name autofill looks a resume up by.
+ * A long company is shortened so the ID is never cut.
+ */
+export function vacancyFolder(company = '', vacancy = '') {
+  if (!vacancy) return slug(company);
+  // autofill reads the company up to the first "_", so the id's is the only one left
+  const name = slug(company.replace(`_${vacancy}`, '')).replace(/_+/g, '-')
+    .slice(0, Math.max(0, 59 - vacancy.length)).replace(/-+$/, '');
+  // organize-by-status matches "_<id>-", so the "_" stays without a company too
+  return `${name}_${vacancy}`;
+}
+
+/** Why `--vacancy` cannot name a folder, or null. The shape is the one organize-by-status matches. */
+export function vacancyProblem(flags: Flags) {
+  const id = flags.get('vacancy');
+  return id === undefined || /^[a-z0-9]{20,30}$/.test(id)
+    ? null
+    : `--vacancy="<id>" takes the bare vacancy id, 20–30 lowercase letters and digits, not "${id.slice(0, 80)}"`;
+}
+
 /**
  * The file always has the same name — it is what a recruiter sees in their downloads.
  * A leading "!" keeps it at the top of a Finder listing.
  */
-const CONFIG_PATH = resolve(ROOT, 'data/resume-config.json');
+const CONFIG_PATH = inData('resume-config.json');
 const DEFAULT_CV_NAME = 'CV';
 
 export function readCvName(configPath = CONFIG_PATH) {
@@ -226,15 +254,29 @@ export function readCvName(configPath = CONFIG_PATH) {
 
 const CV_NAME = readCvName();
 
-/** data/out/<Company>-<Position>/<resumeFileName>.html — the vacancy goes in the folder, not the file name. */
-export function outputPath(blocks: Blocks, flags: Flags) {
+/**
+ * The folder a vacancy already has, loose or sorted into SAVED: a revision lands there whatever its
+ * title is now, so one vacancy never has two resumes. Other statuses hold resumes already sent.
+ */
+export function existingFolder(outDir: string, vacancy: string): string | null {
+  const found = [outDir, join(outDir, 'SAVED')].flatMap((parent) => (existsSync(parent)
+    ? readdirSync(parent, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && `${entry.name}-`.includes(`_${vacancy}-`))
+      .map((entry) => join(parent, entry.name))
+    : []));
+  const changed = (dir: string) => Math.max(...[dir, ...readdirSync(dir).map((name) => join(dir, name))].map((path) => statSync(path).mtimeMs));
+  return found.sort((a, b) => changed(b) - changed(a))[0] ?? null;
+}
+
+/** data/out/<Company>_<vacancyId>-<Position>/<resumeFileName>.html — the vacancy goes in the folder, not the file name. */
+export function outputPath(blocks: Blocks, flags: Flags, outDir = DEFAULT_OUT_DIR) {
   if (flags.has('out')) {
     const value = flags.get('out')!;
     return value === '-' ? '-' : resolve(process.cwd(), value);
   }
-  const company = flags.get('company');
-  const folder = [company && slug(company), slug(blocks.title)].filter(Boolean).join('-');
-  return resolve(DEFAULT_OUT_DIR, folder, `${CV_NAME}.html`);
+  const vacancy = flags.get('vacancy');
+  const folder = [vacancyFolder(flags.get('company'), vacancy), slug(blocks.title)].filter(Boolean).join('-');
+  return resolve((vacancy && existingFolder(outDir, vacancy)) || join(outDir, folder), `${CV_NAME}.html`);
 }
 
 // ─────────────────────────────────────────── main
@@ -242,6 +284,7 @@ export function outputPath(blocks: Blocks, flags: Flags) {
 const USAGE = `Usage:
   node render.mts blocks.md                    blocks from a file (or "-" / stdin)
   node render.mts blocks.md --company="Acme"   → data/out/Acme-<Position>/${CV_NAME}.html
+  node render.mts blocks.md --vacancy=<id>     → data/out/Acme_<id>-<Position>/${CV_NAME}.html
   node render.mts blocks.md --out=cv.html      custom path; --out=- prints the html to stdout
   node render.mts placeholders                 show the placeholders of the base resume
 Flags: --base=<path> --force
@@ -255,12 +298,13 @@ Blocks file format — the resume-blocks skill output as is:
 function main(argv: string[]) {
   const args = argv.slice(2);
   const flags = new Map(args.filter((a) => a.startsWith('--')).map((a) => {
-    const [k, v = 'true'] = a.slice(2).split('=');
-    return [k!, v] as const;
+    const [k, ...v] = a.slice(2).split('=');
+    return [k!, v.length ? v.join('=') : 'true'] as const;
   }));
   const positional = args.filter((a) => !a.startsWith('--'));
 
   if (flags.has('help')) { console.log(USAGE); return; }
+  if (vacancyProblem(flags)) { console.error(vacancyProblem(flags)); process.exit(2); }
 
   const basePath = flags.has('base') ? resolve(process.cwd(), flags.get('base')!) : DEFAULT_BASE;
   const base = readFileSync(basePath, 'utf8');
@@ -292,12 +336,14 @@ function main(argv: string[]) {
   const target = outputPath(blocks, flags);
 
   if (target === '-') { process.stdout.write(html); return; }
-  if (existsSync(target) && !flags.has('force')) {
+  // an identical file is not an overwrite, so a run that failed after this step can be repeated
+  const identical = existsSync(target) && readFileSync(target, 'utf8') === html;
+  if (existsSync(target) && !flags.has('force') && !identical) {
     console.error(`${relative(ROOT, target)} already exists — add --force to overwrite`);
     process.exit(1);
   }
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, html, 'utf8');
+  if (!identical) writeFileSync(target, html, 'utf8');
 
   console.log(`${relative(ROOT, target)}`);
   console.log(`  Title:   ${blocks.title}`);

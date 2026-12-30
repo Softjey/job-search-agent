@@ -21,7 +21,7 @@ wins:
 
 | # | Group | Definition |
 |---|---|---|
-| 1 | **Own extension** | The application is a form **the repo's own autofill extension** (`apps/autofill/`) fills: the apply destination matches one of its adapters (today Traffit, eRecruiter, justjoin.it — read the adapters, see step 1). It applies to an in-page board form (the justjoin.it modal) exactly as to an external ATS (Traffit, eRecruiter): once the extension drives the form, *where the form lives* no longer decides how the run goes. |
+| 1 | **Own extension** | The application is a form **the repo's own autofill extension** (`apps/autofill/`) fills: the apply destination matches one of its adapters (justjoin.it, Traffit, eRecruiter, Greenhouse, Lever, Ashby, Teamtailor, Comeet, BambooHR, SmartRecruiters, solid.jobs — read the adapters, see step 1). It applies to an in-page board form (the justjoin.it modal) exactly as to an external ATS (Traffit, eRecruiter): once the extension drives the form, *where the form lives* no longer decides how the run goes. |
 | 2 | **Easy Apply** | The application is completed **inside the job board itself** and no own adapter covers it — no hop to an employer site. LinkedIn Easy Apply, Indeed Apply, and anything else where the apply control opens a form in place instead of leaving for another host. |
 | 3 | **Simplify-assisted** | The application is an **external ATS form** whose host is in the Simplify support table (`reference/simplify-supported-ats.md`). Still a real form on a real ATS — the extension only prefills part of it. |
 | 4 | **Manual** | An **external form that neither extension supports**. Everything gets typed. |

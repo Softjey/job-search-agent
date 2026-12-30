@@ -83,129 +83,11 @@ flags. To write one source's verdicts at a time — say, the onetap updates now
 and the LinkedIn creates after checking them — add `--only onetap` or
 `--only linkedin`.
 
-## How the filters differ
+## The search filters
 
-The two sources store their search in completely different places, and this
-trips people up.
-
-| | onetap.work | LinkedIn |
-|---|---|---|
-| Where the filter lives | server-side, on the account | `linkedin/filters.json`, in this repo |
-| How it is applied | `search_vacancies` with `useSavedFilters: true` | params on each request |
-| How to change it | `update_my_filters`, after confirmation | edit the file, or `sync-filters` |
-| Shape | one structured query | a **matrix** of many queries |
-| What it filters on | structured metadata onetap parsed | mostly full-text keyword search |
-
-**onetap** has a real saved search: categories, keywords, three workplace groups
-each with their own cities and countries, experience levels, employment types,
-company size, date posted. Pass `useSavedFilters: true` rather than
-transcribing it — a forgotten per-workplace `cities` silently returns worldwide
-results.
-
-**LinkedIn has no saved search at all** on the guest API. Job Alerts exist but
-live behind a login. So `linkedin/filters.json` *is* the saved filter,
-kept in the repo instead of on an account.
-
-### Keep it in sync with onetap
-
-onetap is the source of truth for what the candidate is looking for:
-
-```bash
-# save get_my_filters output to /tmp/onetap-filters.json first
-node lib/linkedin.mts sync-filters /tmp/onetap-filters.json --dry-run
-node lib/linkedin.mts sync-filters /tmp/onetap-filters.json
-```
-
-It copies over the keywords, the three workplace groups with their cities and
-countries, and the date window. It deliberately does **not** copy categories
-(LinkedIn has no equivalent), experience levels (its filter is unreliable), or
-green/red words — those are judgement, and judgement lives in `criteria.md`.
-
-It also leaves out every keyword listed under `exclude_keywords` in
-`filters.json`, even while onetap still has it. onetap matches structured data
-and LinkedIn only full text, so a keyword can earn its place in one and not the
-other. Each entry records the measurement behind it: on 2026-09-10 `front-end`
-(1 posting no other keyword found — a duplicate of `Frontend`) and `Tailwind`
-(9 such postings, none kept, 58% not development at all) were dropped.
-Re-measure before adding one — per keyword, count the postings no other
-keyword found and how many of those were kept.
-
-### Why it is a matrix
-
-LinkedIn has one location box and one workplace toggle, so it cannot express
-what onetap expresses in a single query:
-
-> remote anywhere in one country **OR** hybrid/onsite in two named cities
-
-So the search is a cross product — every keyword × every location group × every
-time window — and each cell is fired as its own request. The union of their
-results is the feed. 7 keywords × 3 location groups is 21 queries; check the
-expansion before spending them:
-
-```bash
-node lib/linkedin.mts search --dry-run
-```
-
-Narrow a run with `--location remote-poland`, `--keyword React`, or
-`--max-pages`, all repeatable.
-
-### Pagination: every query runs to the end
-
-The endpoint serves 10 cards a page and reports no total, so a result set is
-finished only when it says so — with a 0-card page. Every page before that
-comes back full. There is **no page cap**, and adding one back is a mistake
-that hides most of the feed. Measured 2026-09-10, run to the end:
-
-| Query | Postings | Pages | A 3-page cap saw |
-|---|---|---|---|
-| `React` / Warsaw / 14d | 68 | 9 | 28 |
-| `Typescript` / Poland / 14d | 402 | 45 | 28 |
-
-The old `maxPages: 3` default read like a page limit but was really a silent
-93% truncation on the broad queries. `--max-pages` still exists for cheap
-sampling while iterating; do not use it for a real sweep.
-
-That made a full uncapped 14-day sweep of the original 27 queries roughly
-**600–900 search requests** at ~1.75s each — on the order of 20–30 minutes before a single
-description is fetched. Run `--dry-run` first, and prefer narrowing by
-`--keyword` / `--location` over capping pages when a full sweep is too much.
-
-Because the sample drifts between requests, a page can re-serve cards already
-held without the set being exhausted. One such page is pushed through; two in
-a row ends the query (`STALL_PAGES` in `linkedin.mts`).
-
-### What actually works, measured 2026-09-10
-
-The endpoint returns a **shifting sample**, not a stable list: the same query
-twice, 50 cards each, shared only 27 of ~47 results. That drift is the control
-any filter claim has to beat, so comparing result sets alone proves nothing.
-
-- **`keywords` works** — the endpoint is search-driven. This is the main lever.
-- **`geoId` works, precisely.** `105076658` returned 30/30 postings in Warsaw;
-  `106191263` returned only Pomorskie. A plain `location` string is just as
-  good where no geoId is known — `"Gdansk, Poland"` gave 20/20 in the tri-city.
-- **`f_TPR` works.** With `r86400` every result was posted today or yesterday;
-  with `r1209600` the oldest was 14 days out and nothing fell outside the
-  window; without it the same pages reached back to 2025-06-30.
-- **`f_WT` is ignored — proven, not assumed.** `f_WT=2` (remote) and `f_WT=1`
-  (on-site) are mutually exclusive, yet over 50 cards each they shared 30
-  results, *more* overlap than the control run.
-- **`f_E` is unreliable** (`f_E=4` returns `Not Applicable` and `Associate`),
-  and **`f_JT` is unproven**.
-
-So the real levers are **keywords + geoId/location + `f_TPR`**. Everything else
-stays wide and `criteria.md` filters from the description body.
-
-`workplace` in the config is therefore **declared intent, not a filter**. It
-records which onetap workplace group a location group came from and rides along
-on every posting as `expected_workplace`, so the judge knows what the query was
-aiming at. Because the guest backend ignores it, two location groups differing
-*only* by workplace are collapsed into one request rather than fired twice —
-and a `voyager` backend, which does honour it, would send them separately.
-
-**`expected_workplace` is not evidence.** A posting found by the `remote-poland`
-cell has not been confirmed remote by anyone; Gate 3 still reads the location
-out of the body.
+Before you read, change or sync a source's filters, read `reference/linkedin-filters.md`: which
+LinkedIn parameters work, why the search is a matrix, and how it follows onetap's filters.
+**`expected_workplace` is not evidence**: Gate 3 still reads the location out of the posting.
 
 ## Procedure
 
@@ -299,169 +181,16 @@ naming the gap.
 
 Report the real count it prints ("190 new over 2 pages"), never the `total`.
 
-**LinkedIn.** No login, no cookies — `lib/linkedin.mts` uses LinkedIn's
-public `jobs-guest` endpoints. (Only the *writes* in step 5 need a session.)
-
-A collect runs an hour or more, so it lives on its own: it is a separate
-process, not a task of this session, and its whole state sits in
-`data/cache/linkedin-collect/` (git-ignored): the snapshot `linkedin.json`,
-the checkpoint `state.json` + `jobs.jsonl`, `collect.log` and `status.json`.
-Closing Claude or the terminal does not end it. **Always start with the
-status**, before step 0's questions and before starting anything:
+**LinkedIn.** No login, no cookies for reading. When LinkedIn is in this run, read
+`reference/linkedin-collect.md` before the first command. A collect runs an hour or more as its
+own process, so **always start with its status**, before step 0's questions:
 
 ```bash
-node $S/triage.mts collect-status          # --json for the same, as data
+node $S/triage.mts collect-status
 ```
 
-It says the state, how far the run got (query N of M, postings new and
-fetched, how many are not judged yet), the time elapsed with a rough estimate
-of what is left, the window and any gap, and ends with the commands to run
-next. Go by the state:
-
-- **`running`** — tell the candidate how far it is and roughly how long is
-  left. Do not start another (`collect` would only print this status again).
-  The snapshot is valid at any moment: `batch --linkedin` it and judge what is
-  in while the rest comes in. Put a watcher on it (below) if this session has
-  none yet.
-- **`done`** with postings not yet judged — judge them first, however old the
-  run is: `batch --linkedin`, then the usual steps. `collect` refuses to start
-  over them (`--fresh` would throw them away — only on the candidate's say-so).
-- **`done`** with nothing left to judge, or **`none`** — ask step 0's
-  questions and start a new run. The new run clears the folder itself and
-  keeps the last log once, as `collect.log.1`.
-- **`stopped`** (by hand), **`no_network`**, **`crashed`** or **`vanished`**
-  (the process is gone with no recorded end: a reboot, a `kill -9`) — carry it
-  on: `collect --source linkedin` **with no flags** resumes it with the flags
-  it was started with. For `crashed` the status shows the end of the log: read
-  it before resuming. `--fresh` throws the run away and starts over.
-
-Starting a run:
-
-```bash
-node $S/triage.mts collect --source linkedin --workers 2
-```
-
-It returns at once with `{"started": "new" | "resume", "pid": …}`; the run
-goes on in the background, kept awake by `caffeinate -i` (macOS) or
-`systemd-inhibit` (Linux) where there is one — the status says when there is
-none. Then, in this session, **always set a watcher**: one background task
-that waits for that pid to end and wakes you, for example
-
-```bash
-while kill -0 <pid> 2>/dev/null; do sleep 60; done; node $S/triage.mts collect-status
-```
-
-and go on with other work (onetap, judging the snapshot). When it fires, read
-the status and carry on from the state it names. The candidate gets one
-desktop notification when the run ends or stops (`osascript` /
-`notify-send`); that is for the person only — you learn of the end through
-the watcher, or in a new session through `collect-status`. Nothing restarts a
-run by itself after a reboot or a stop: the next `collect` or the agent does.
-
-Add `--max-age-days N` when the candidate picked N days in step 0; with no
-flag the window runs since the last run. Either way the window is applied at
-LinkedIn itself:
-
-- **`--max-age-days N`** sends LinkedIn `f_TPR` of N+1 days and drops, on top,
-  any card dated before midnight N days ago (LinkedIn occasionally slips an
-  older one in). The extra day is because `f_TPR` counts seconds back from now
-  and the cutoff counts from midnight; without it the boundary day is cut short.
-- **No flag** is `--max-age-days` of the days since the latest `judged_at` in
-  `linkedin/ledger.json`, but never wider than the window in
-  `linkedin/filters.json` (`defaults.timePosted`, 30 days today, synced from
-  onetap). An empty ledger, or a last run older than that, uses the configured
-  window as it is. A run that stopped before anything was judged leaves no
-  mark, so the next window is wider, not narrower.
-- The window is settled when the run starts and kept in the checkpoint: a
-  resumed run collects the same window, however much was judged in between.
-- **A gap warning.** When the window starts after the last run — an explicit
-  one shorter than the time since, or the default capped at the configured
-  window — the log
-  prints `WARNING: the window leaves a gap…` with the dates, the status shows
-  it, and the snapshot carries `window_gap: {from, to}`. The run goes on — the
-  choice was the candidate's — but the gap goes in the report (step 10).
-
-`--dry-run` on `lib/linkedin.mts search` shows the `f_TPR` each query will
-send before anything is spent.
-
-That runs search and fetch **interleaved**: each query's new postings are
-fetched as soon as that query is searched. `--workers` is the answer from
-step 0 (default 1, capped at 4). It parallelises the description fetches only;
-the search itself stays one request at a time.
-
-**A run can be stopped at any point and loses nothing.** A full 14-day sweep
-was 4283 postings, ~3800 new, on 2026-09-11 — an hour or more; a 30-day one
-on 2026-12-12 ran over two hours — so this is built in, not an afterthought:
-
-- The snapshot `linkedin.json` is rewritten after every query and every 25
-  descriptions. At any moment it is a valid file of complete, judgeable
-  records: `"complete"`, `queries_done`/`queries_total`, `queries_pending` and
-  `not_yet_fetched` say how far it got. `batch --linkedin` takes it with no
-  path.
-- The checkpoint is `state.json` after every search page and `jobs.jsonl` a
-  line per description.
-- **`kill -INT <pid>`** (the status prints it) finishes the requests in
-  flight, writes the snapshot with `"complete": false` and records `stopped`.
-  A second one aborts at once; even a `kill -9` loses only the request in
-  flight.
-- **The network.** A failure below HTTP (DNS, refused, reset, timeout) does
-  not end the run: the request is retried with growing pauses, ten minutes in
-  all, and the run carries on from the same request. Past that it stops as if
-  by hand and records `no_network`. HTTP answers are not network failures:
-  429 and 5xx are retried four times as before.
-- **`collect` again resumes**, with the flags the run started with: finished
-  queries are not searched again, fetched postings are not fetched again.
-  Other flags are refused, with the way out (no flags, or `--fresh`).
-  `--since-days` is the exception — see "Cutting down a run under way" below.
-- Postings judged into the ledger off an earlier snapshot are left out of the
-  output on resume (`judged_since_snapshot` counts them), so nothing is judged
-  twice.
-
-Progress goes to `collect.log` — a line per page, a summary per query
-(`[7/21] … done: 68 postings, 12 new | so far 340 seen, 120 new, 118 fetched |
-9m14s | snapshot -> …`), and per description a percentage, the unreadable
-count and an ETA. `collect-status` sums it up; read the log only for detail.
-`--foreground` runs the collect in the current process instead, for debugging.
-
-**Rare: a window to the hour.** For an ask like "published since Saturday
-14:00", `--since-days X` sends LinkedIn an exact `f_TPR` of X days (fractional
-ok) and applies no date cutoff. With `--max-age-days` as well, `f_TPR` comes
-from `--since-days` and the cutoff from `--max-age-days`.
-
-```bash
-node $S/triage.mts collect --source linkedin --since-days 2.5 --workers 2
-```
-
-**Cutting down a run under way.** A run that is taking too long can be
-narrowed without losing anything: stop it (`kill -INT <pid>`), wait for
-`collect-status` to say `stopped`, then run `collect` with only a narrower
-`--since-days`. The checkpoint is
-accepted — `--since-days` is not part of its fingerprint — queries already
-searched and descriptions already fetched are kept, the query that was cut off
-carries on from its page in the new window, and the rest run with it. The cutoff stays the one
-the run started with. Measured 2026-12-12: a 30-day window collected for a
-7-day ask threw away 1035 of 1917 cards as too old; restarted with
-`--since-days 7`, none were.
-
-The two halves also exist separately, when you want to inspect the search
-before spending the fetches. They are neither checkpointed nor resumable —
-prefer `collect` for a real run:
-
-```bash
-node lib/linkedin.mts search --max-age-days 7 > /tmp/li-search.json
-node lib/linkedin.mts fetch --from-search /tmp/li-search.json --workers 2 > /tmp/linkedin.json
-```
-
-`search` drops everything already in the ledger, and deduplicates across matrix
-cells — a posting found by three queries is one record, with `found_by` naming
-all three. Narrow a run with `--location`, `--keyword` or `--query`, and check
-the cost first with `--dry-run`.
-
-**One LinkedIn run is not complete coverage.** The guest endpoint serves a
-shifting sample, not a stable ordered list: two runs of the same query seconds
-apart returned 19 and 17 cards with 9 postings the first never showed. A
-posting can surface days after it went up. Run daily rather than weekly, and
-trust `posted_at` over position.
+It names the state and ends with the commands to run next. A run that is going, not judged or
+interrupted is carried on, never restarted with `--fresh` unless the candidate says so.
 
 ### 2. Batch
 
@@ -577,14 +306,15 @@ When step 0 chose agents, split the clustered batch and hand the files out:
 node $S/triage.mts chunk --batch /tmp/batch.clustered.json --agents 5 -o /tmp/chunks
 ```
 
-That writes `chunk_000.txt`… of 15 postings each, rendered the way a judge
-should read them — description in full, no aggregator keywords — and
-`manifest.json`, which assigns the files to the agents, biggest first to the
-least loaded so they finish together.
+That writes `chunk_000.txt`…, each small enough for one read and rendered the way a judge should
+read it (description in full, no aggregator keywords), and `manifest.json`, which balances the
+files across judges. A large batch gets more judges than `at_once`: a judge re-reads everything
+it holds on every call, so several short-lived ones cost less than a few that carry it all.
 
-Spawn every agent in **one** message (Agent tool, `triage-judge`; it is listed
-as `job-search-agent:triage-judge` when this repo is loaded as a plugin), one
-per entry of `manifest.json` → `agents`. Pass only that entry's chunk list and
+Spawn one agent per entry of `manifest.json` → `agents` (Agent tool, `triage-judge`; it is listed
+as `job-search-agent:triage-judge` when this repo is loaded as a plugin), at most `at_once` at a
+time: the first ones in **one** message and the next as each finishes. Pass only that entry's chunk
+list and
 the directory (`out_dir` as `chunk` printed it): the brief and the output shape
 are in `.claude/agents/triage-judge.md`. Pass no `model` — the agent's
 frontmatter sets it.
@@ -662,10 +392,11 @@ indistinguishable from a keeper that never existed.
 Route the **checked** file, not the raw one:
 
 ```bash
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json
+node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json -o /tmp/calls.json
 ```
 
-That prints the exact arguments for each call:
+It prints the counts and what needs an answer, and writes the exact arguments of each call to
+`/tmp/calls.json`. Read each list there once, when you make its calls:
 
 - `onetap_bulk_update_applications` → one `bulk_update_applications` call, up to
   50 items. Never loop `update_application_status` over a page. Pass each
@@ -720,67 +451,9 @@ and say so — do not shorten them to fit.
 
 #### Act on LinkedIn itself
 
-`--apply-linkedin` bookmarks every `SAVED` job on LinkedIn itself. It leaves
-the rejections alone:
-
-```bash
-# see the calls first — these are writes on a real account
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json \
-        --apply-linkedin --dry-run
-
-# keepers bookmarked, rejections untouched
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json --apply-linkedin
-```
-
-A verdict that only lives in this repo leaves the candidate's own LinkedIn feed
-full of jobs already rejected, and `--dismiss-rejections` is what closes that
-loop. **Never pass it unasked** — it is one write per rejection, and step 0's
-third question is where the candidate answers. `route` reports how many were
-held back as `linkedin_dismissals_withheld`, so the offer stays visible:
-
-```bash
-# only on an explicit yes
-node $S/triage.mts route /tmp/verdicts.checked.json --batch /tmp/batch.clustered.json \
-        --apply-linkedin --dismiss-rejections
-```
-
-This is the one part of the LinkedIn source that needs a **login**. Set the
-session up once:
-
-```bash
-node $S/sources/linkedin-actions.mts check     # says who you are, changes nothing
-```
-
-If that fails, write `linkedin/session.json` (gitignored) from DevTools →
-Application → Cookies on `linkedin.com` while logged in:
-
-```json
-{"li_at": "<li_at cookie>", "jsessionid": "ajax:<digits>"}
-```
-
-Both cookies are needed — `JSESSIONID` *is* the csrf token, so a session with
-only `li_at` gets a 403. `$LINKEDIN_COOKIE` holding a whole `Cookie:` header
-works too and wins over the file. The file is a credential: never print it,
-never commit it.
-
-Single jobs, outside a triage run:
-
-```bash
-A=$S/sources/linkedin-actions.mts
-node $A dismiss 4443605886 4455410901   # "not interested", hides them from search
-node $A undo-dismiss 4443605886         # the undo, when a verdict was wrong
-node $A save 4455784336
-node $A unsave 4455784336
-```
-
-**`undo-dismiss` is the repair tool.** When the candidate corrects a rejection,
-undo the dismissal as well as fixing `criteria.md` and the ledger — otherwise
-the job stays hidden on LinkedIn and the correction is invisible where it
-matters.
-
-Failures do not stop the run: each call is reported and the ones LinkedIn
-accepted are stamped onto the ledger record as `linkedin_action`, so a failed
-dismiss stays visible instead of looking done.
+Bookmarking the keepers on LinkedIn is a write on a real account: read
+`reference/linkedin-writes.md` first. **Rejections are never dismissed there unless the candidate
+said yes in this run.** `linkedin/session.json` is a credential: never print or commit it.
 
 #### Then the ledger
 
@@ -871,40 +544,7 @@ site: `linkedin-actions.mts undo-dismiss <job_id>` for a wrongly rejected one,
 `unsave` for a wrongly saved one. Then re-record the verdict so the ledger
 agrees.
 
-## Adding a source
+## When something breaks, or a source is added
 
-`triage.mts` is the only place that knows about source shapes. A new source
-needs a `normalise*` function producing the unified record, a branch in
-`route` for its write call, and its own "already judged" mechanism. Nothing
-about the judgement changes.
-
-Keep reading and writing in separate modules the way LinkedIn does —
-`linkedin.mts` needs no credentials and `linkedin-actions.mts` needs a live
-session, and a collection run should never be able to fail on an expired
-login.
-
-## When LinkedIn breaks
-
-Undocumented HTML endpoints, changed without notice.
-
-- **`search` returns zero cards for every query** — the search HTML changed, or
-  the IP is throttled. Check by hand:
-  `curl -A "Mozilla/5.0" "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=React&location=Germany&start=0" | head -50`
-- **`fetch` returns `ok: false` for everything** — the description selector
-  changed (`show-more-less-html__markup`) or the guest view went behind an auth
-  wall. Re-derive the selector from live HTML before touching anything else.
-- **Sustained HTTP 429** — the script backs off and retries four times. Beyond
-  that the run ends `crashed`; come back later and run `collect` again: it
-  resumes from the checkpoint. Leave the ledger unwritten so nothing is lost.
-- **`no_network`** — the network was gone for ten minutes. Once it is back,
-  `collect` with no flags carries the run on. Leave the ledger unwritten so nothing is lost.
-- **`--apply-linkedin` exits on 401/403/999** — the session died. `li_at`
-  expires and `JSESSIONID` rotates on every logout, so re-copy both cookies.
-  Judgements are unaffected: re-run `route` once the session is back.
-- **A save or dismiss answers an unexpected status** — the Voyager endpoints are
-  undocumented and versioned by nobody. Re-capture them from DevTools (filter on
-  `voyagerJobsDashJobPostingRelevanceFeedback` and `voyagerFeedDashSaveStates`)
-  rather than guessing at a new shape.
-
-Report a breakage as a breakage, and carry on with onetap. Never fall back to
-judging from search-card titles because the descriptions would not load.
+`reference/linkedin-breaks.md` for a LinkedIn collect or write that fails,
+`reference/adding-a-source.md` for a new source.

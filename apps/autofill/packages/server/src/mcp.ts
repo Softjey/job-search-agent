@@ -1,5 +1,6 @@
-import { SalaryBand, type Command } from '@applier/protocol';
+import { SalaryBand, type Command, type FormField } from '@applier/protocol';
 import { z } from 'zod';
+import type { AnswerSheet } from './services/answer-sheet';
 import type { CommandBus } from './services/command-bus';
 
 /**
@@ -16,8 +17,12 @@ const CvArg = z
   .string()
   .optional()
   .describe(
-    'Which tailored CV to attach: part of its folder name under out/SAVED/ (e.g. the vacancy id). Omitted: guessed from the page, else none.',
+    'Which tailored CV to attach: part of its folder name under out/ or out/SAVED/ (e.g. the vacancy id). Omitted: guessed from the page, else none.',
   );
+const SheetArg = z
+  .string()
+  .optional()
+  .describe('The vacancy folder, runs/<run-id>/<Company>_<vacancyId>: write answers.md there.');
 const BandArg = SalaryBand.optional().describe(
   'The salary band this vacancy published. Omit when it published none.',
 );
@@ -70,8 +75,8 @@ const TOOLS: Tool[] = [
   tool({
     name: 'autofill_read_form',
     description:
-      'Read back every control of the form in a tab as the page shows it now: label, kind, required, current value. Use it to verify a fill instead of screenshots.',
-    input: z.object(Target),
+      "Read back every control of the form in a tab as the page shows it now: label, kind, required, current value. Use it to verify a fill instead of screenshots. With `sheet` it also writes the vacancy's answers.md and returns only what needs a look: required fields still empty, and answers that differ from the profile or have no recorded source.",
+    input: z.object({ ...Target, sheet: SheetArg }),
     timeoutS: 30,
     command: (a): Command => ({
       op: 'read-form',
@@ -134,32 +139,35 @@ interface RpcRequest {
 }
 
 const text = (value: unknown, isError = false) => ({
-  content: [
-    { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) },
-  ],
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
   ...(isError ? { isError: true } : {}),
 });
 
-async function callTool(bus: CommandBus, name: string, args: unknown) {
+async function callTool(bus: CommandBus, sheets: AnswerSheet, name: string, args: unknown) {
   if (name === STATUS_TOOL.name) return text({ extensionConnected: bus.connected });
   const found = TOOLS.find((t) => t.name === name);
   if (!found) return text(`Unknown tool ${name}`, true);
   const parsed = found.input.safeParse(args ?? {});
   if (!parsed.success) return text(`Bad arguments: ${z.prettifyError(parsed.error)}`, true);
-  const args2 = parsed.data as { tab?: number; url?: string };
+  const args2 = parsed.data as { tab?: number; url?: string; sheet?: string };
   if (found.name !== 'autofill_open_and_fill' && args2.tab === undefined && !args2.url) {
     return text('Name the tab: pass `tab` (from autofill_open_and_fill) or `url`.', true);
   }
   try {
+    if (args2.sheet) await sheets.pathFor(args2.sheet);
     const data = await bus.dispatch(found.command(parsed.data as never), found.timeoutS * 1000);
-    return text(data);
+    return text(args2.sheet ? await sheets.write(args2.sheet, data as FormField[]) : data);
   } catch (e) {
     return text(e instanceof Error ? e.message : String(e), true);
   }
 }
 
 /** One JSON-RPC message in, the reply out (null: a notification, nothing to say). */
-export async function handleRpc(bus: CommandBus, msg: RpcRequest): Promise<unknown | null> {
+export async function handleRpc(
+  bus: CommandBus,
+  sheets: AnswerSheet,
+  msg: RpcRequest,
+): Promise<unknown | null> {
   const reply = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id ?? null, result });
   const fail = (code: number, message: string) => ({
     jsonrpc: '2.0',
@@ -191,7 +199,9 @@ export async function handleRpc(bus: CommandBus, msg: RpcRequest): Promise<unkno
         ],
       });
     case 'tools/call':
-      return reply(await callTool(bus, String(msg.params?.['name']), msg.params?.['arguments']));
+      return reply(
+        await callTool(bus, sheets, String(msg.params?.['name']), msg.params?.['arguments']),
+      );
     default:
       return fail(-32601, `Method not found: ${msg.method}`);
   }

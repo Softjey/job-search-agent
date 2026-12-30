@@ -37,11 +37,15 @@ git-ignored). How to create your own data repository — `templates/data-repo/RE
 `.claude/skills/resume-blocks/` — a skill for the agent: writes the Title, Summary and Skills
 blocks for one specific vacancy from the ratings in `skills.csv`.
 
+- `tailor.mts` — the two commands the skill uses: `brief` prints the rated base and the dated
+  entries of the CV, `build` checks a draft against the rules below and writes the HTML and the PDF.
+  The skill runs in a small context of its own (the `resume-writer` agent), so tailoring does not
+  re-read the whole conversation on every step.
 - `SKILL.md` — the rules: how to clean the vacancy title, how to build the summary, how to group
   the skills block and in what order, which ratings allow a skill to be mentioned (4–5 freely, 3 in
   prose only with a hedge, 2 — only at the tail of a skills block line and only when the vacancy
   asks for it, ≤1 — never).
-- `skills.mts` — a lookup over the base. The agent analyses the vacancy; the script only answers
+- `skills.mts` — a lookup over the base, used by `tailor.mts` and by hand. It only answers
   what a term is rated, whether it is in the base, and whether everything needed made it into the
   skills block:
 
@@ -59,27 +63,32 @@ from the vacancy). Exit code 1 if there is anything to fix.
 
 Years of experience are not hardcoded anywhere: the agent reads the `EXPERIENCE` section of
 `CV_Base.html` and takes the start year of the earliest role that really is commercial
-development.
+development. `tailor.mts` recognises such a role by its title; when yours is unusual, set
+`"softwareSince": 2019` in `resume-config.json` and that year is used instead.
 
 The skill never changes `skills.csv` or `CV_Base.html` — it only reads them.
 
 ## Assembling the resume for a vacancy
 
-`.claude/skills/resume-render/` — a separate system: it writes nothing itself, it only puts
+`lib/render.mts` (the `resume-render` skill) — a separate system: it writes nothing itself, it only puts
 finished blocks into a copy of `CV_Base.html` in place of the `[Position placeholder]`,
 `[Summary placeholder]` and `[skills placeholder]` placeholders. The rest of the resume (contacts,
 experience, education, open source) is copied as is.
 
 ```bash
-node .claude/skills/resume-render/render.mts blocks.md --company="Acme"
-node .claude/skills/resume-render/render.mts blocks.md --out=cv.html   # "-" = stdout
-node .claude/skills/resume-render/render.mts placeholders              # what the base declares
+node lib/render.mts blocks.md --company="Acme"
+node lib/render.mts blocks.md --company="Acme" --vacancy="<id>"
+node lib/render.mts blocks.md --out=cv.html   # "-" = stdout
+node lib/render.mts placeholders              # what the base declares
 ```
 
 `blocks.md` is the `resume-blocks` skill output as is (`Title`, `Summary`, `Skills` sections;
 comments after the skills block are ignored). Overwriting an existing file needs `--force`.
 
-One vacancy — one folder `data/out/<Company>-<Position>/`, and the file inside always has the same name:
+One vacancy — one folder `data/out/<Company>_<vacancyId>-<Position>/` (`<Company>-<Position>` when there
+is no vacancy ID), and the file inside always has the same name. A vacancy ID that already has a
+folder in `out/` or `out/SAVED/` keeps it, also when the position changed. Autofill and `organize-by-status` find
+the folder by that ID:
 
 ```text
 data/out/Acme-Senior-Frontend-Developer/<resumeFileName>.html
@@ -96,13 +105,13 @@ The script only reads `CV_Base.html` — only the user edits the base resume.
 
 ## A PDF as one long page
 
-`.claude/skills/resume-pdf/` — one more separate system: html → pdf where the paper height equals
+`lib/topdf.mts` (the `resume-pdf` skill) — one more separate system: html → pdf where the paper height equals
 the content height, so the file has exactly one page and no break in the middle of the text.
 
 ```bash
-node .claude/skills/resume-pdf/topdf.mts 'data/out/Acme-Senior-FE/<resumeFileName>.html'
-node .claude/skills/resume-pdf/topdf.mts cv.html --side=14   # side margins, mm
-node .claude/skills/resume-pdf/topdf.mts browsers            # which Chromium will be used
+node lib/topdf.mts 'data/out/Acme-Senior-FE/<resumeFileName>.html'
+node lib/topdf.mts cv.html --side=14   # side margins, mm
+node lib/topdf.mts browsers            # which Chromium will be used
 ```
 
 Flags: `--out=`, `--width=` (mm, default 210), `--pad=` (bottom padding, mm, default 8),
@@ -115,7 +124,7 @@ the height is measured after the override, so one page is still guaranteed.
 
 No dependencies: the script drives headless Chromium over the DevTools protocol through Node's
 built-in `WebSocket`. It finds a browser by itself — the Playwright/Puppeteer cache, then Chrome,
-Chromium, Edge, Brave, Arc. After printing it counts the pages in the finished PDF and fails if
+Chromium, Edge, Brave, Arc (macOS). After printing it counts the pages in the finished PDF and fails if
 there is more than one.
 
 ## Tests
@@ -128,14 +137,14 @@ pnpm test   # vitest run, at the repo root
 Unit tests of the skill scripts on vitest, a dev dependency only: the scripts themselves still need
 nothing installed. They use made-up people only, never the data repo.
 
-- `resume-render/tests/render.test.mts` — `render.mts`: parsing the blocks, finding the placeholders (any letter
+- `lib/tests/render.test.mts` — `render.mts`: parsing the blocks, finding the placeholders (any letter
   case, split by formatting, missing), the skills line as a paragraph or a list item and the cases it
   refuses, escaping, the structure check, and that nothing outside the skills line changes.
 - `resume-blocks/tests/skills.test.mts` — `skills.mts` on a small csv: every verdict, spelling variants, `search`,
   `list` filters, and `check` (missing, optional, forbidden, misplaced and unasked rating-2 items).
 - `organize-by-status/tests/organize.test.mts` — `organize.mts` and folder discovery in a temp `out/`: dry run, moves
   by id and by folder name, re-sorting, conflicts, unmatched folders.
-- `resume-pdf/tests/topdf.test.mts` — `topdf.mts` argument handling; the real print to a one-page PDF runs only
+- `lib/tests/topdf.test.mts` — `topdf.mts` argument handling; the real print to a one-page PDF runs only
   when a Chromium is found.
 
 The agent itself is checked by the evals in `evals/` — real Claude runs of the skills against a

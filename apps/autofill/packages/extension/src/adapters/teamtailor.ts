@@ -1,3 +1,4 @@
+import { isVisible } from '../core/visibility';
 import type { SiteAdapter } from './types';
 
 /**
@@ -5,9 +6,13 @@ import type { SiteAdapter } from './types';
  * companies serve the same pages on their own domain (`dnatechnology.work/jobs/<id>-<slug>`),
  * so a page that is a /jobs/<id>-<slug> posting AND carries Teamtailor's assets is taken too.
  * "Apply" expands the form in place after a ~10 s mount; until then there is nothing to fill
- * and the panel reports an empty form — press Fill again once the fields show.
+ * and the panel reports an empty form — press Fill again once the fields show. The agent's
+ * command presses Apply itself and waits for the mount.
  */
 const JOB_PATH = /^\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?jobs\/\d+/;
+
+// "Apply with LinkedIn" signs in elsewhere; only the plain button opens the form.
+const APPLY = /^\s*(apply|aplikuj)\b(?!.*(linkedin|indeed|facebook|google))/i;
 
 export const teamtailor: SiteAdapter = {
   id: 'teamtailor',
@@ -19,6 +24,12 @@ export const teamtailor: SiteAdapter = {
       'script[src*="teamtailor"], link[href*="teamtailor"], img[src*="teamtailor"]',
     ) !== null,
   scope: (doc) => doc.querySelector('form:has(input[name="candidate[email]"])'),
+  opener: (doc) =>
+    [...doc.querySelectorAll<HTMLElement>('button, a')].find(
+      (el) =>
+        APPLY.test(el.innerText || el.textContent || '') && !el.closest('form') && isVisible(el),
+    ) ?? null,
+  formMountMs: 12_000,
   // Submitting is itself the consent here; a "Connect"/talent-pool offer is never ticked.
   neverTick: /talent (pool|community)|future (opportunit|role|position)|stay in touch/i,
 };

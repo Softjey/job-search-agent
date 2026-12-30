@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { agentOnly, loopbackExtensionOnly, pinnedExtensionOnly } from './guards';
 import { handleRpc } from './mcp';
 import { buildTime } from './services/build-service';
+import type { AnswerSheet } from './services/answer-sheet';
 import type { CommandBus } from './services/command-bus';
 import type { CredsService } from './services/creds-service';
 import type { CvService } from './services/cv-service';
@@ -26,6 +27,8 @@ export interface AppDeps {
   creds: CredsService;
   /** Commands from the agent (MCP) to the extension. */
   bus: CommandBus;
+  /** Writes a vacancy's answers.md from what the page shows. */
+  sheets: AnswerSheet;
   /** The one extension allowed to read passwords. */
   extensionId?: string;
 }
@@ -37,7 +40,7 @@ export interface AppDeps {
  */
 const WithOrigin = z.object({ origin: z.url() });
 
-export function createApp({ plans, cvs, creds, bus, extensionId = EXTENSION_ID }: AppDeps) {
+export function createApp({ plans, cvs, creds, bus, sheets, extensionId = EXTENSION_ID }: AppDeps) {
   return (
     new Hono()
       // The agent's own door, registered BEFORE the extension-only guard below: it is for a CLI
@@ -50,7 +53,7 @@ export function createApp({ plans, cvs, creds, bus, extensionId = EXTENSION_ID }
             400,
           );
         }
-        const out = await handleRpc(bus, msg);
+        const out = await handleRpc(bus, sheets, msg);
         return out === null ? c.body(null, 202) : c.json(out);
       })
       .get('/mcp', (c) => c.body(null, 405))

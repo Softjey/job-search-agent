@@ -8,7 +8,7 @@ account is required is decided **per tenant**, not by the platform:
   Simplify offers "Create Account & Autofill", which is off-limits (it makes the account with
   Simplify's own credentials, not the user's). Create the account with the Applier extension's
   **Create account** button instead and click Workday's own Create Account — see SKILL.md
-  § Portals that require an account. The account is **per tenant**: the login is saved under the
+  `reference/accounts.md`. The account is **per tenant**: the login is saved under the
   tenant's own host (`kcura.wd1.myworkdayjobs.com`), never under `myworkdayjobs.com`.
 - **sphera.wd1.myworkdayjobs.com (Sphera)**: "Apply Manually" skips account creation entirely and
   goes straight to My Information — a genuine **guest-apply** flow. Check the stepper right after

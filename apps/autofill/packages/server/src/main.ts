@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app';
 import { HOST, PORT, REPO_ROOT } from './config';
 import { createLegacyResolver } from './legacy/resolver';
+import { AnswerSheet } from './services/answer-sheet';
 import { CommandBus } from './services/command-bus';
 import { CredsService } from './services/creds-service';
 import { CvService } from './services/cv-service';
@@ -14,6 +15,7 @@ const app = createApp({
   cvs: new CvService(resolver, process.env['AUTOFILL_RESUME_OUT']),
   creds: new CredsService(),
   bus: new CommandBus(),
+  sheets: new AnswerSheet(resolver),
   ...(process.env['AUTOFILL_EXTENSION_ID']
     ? { extensionId: process.env['AUTOFILL_EXTENSION_ID'] }
     : {}),

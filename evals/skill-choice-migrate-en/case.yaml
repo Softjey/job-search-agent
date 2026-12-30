@@ -4,7 +4,7 @@ description: "A user of the old three-repo layout starts migrate-data, not setup
 execution:
   prompt: |
     I used auto-applier before and auto-applier-data and job-triage-data sit next to this folder, move them in here
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 6
   timeout_seconds: 300
   allowed_tools: [Read, Glob, Grep, Skill, ToolSearch]

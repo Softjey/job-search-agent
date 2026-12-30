@@ -69,7 +69,7 @@ One story = one event, in the user's own facts:
 - `stack`: the technologies the story is concrete about (`["React", "Vue"]`); `[]`
   for a story with none. This is what lets a question that names a stack find it.
 - `short`: 1–2 sentences, connected first-person prose, only what the STAR says, the
-  way the user writes (follow `apply-to-jobs` SKILL.md § Phase 4 item 3 for voice).
+  way the user writes (follow the writing reference of the `apply-to-jobs` skill for voice).
   This is what goes into a small box. Set `"shortReviewed": false` — the user has not
   seen it yet. Show the drafts and flip to `true` only on their ok; the apply run
   treats an unreviewed `short` as a draft it must still flag.

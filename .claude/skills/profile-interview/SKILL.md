@@ -95,8 +95,8 @@ and then hands back to this interview.
    (`--canonical` and `--kind` are required; a topic that already exists is refused —
    add an `alias` instead). `--answer` is what the agent reads (a fact with its
    how-and-when); `--value` is the clean text a form box would receive (`B2B`, `In 2
-   weeks`) and `--no-value` marks a rule that is never typed — see the `apply-to-jobs` skill
-   § The qa[] answer format. This is what saves the first real `apply-to-jobs` run from
+   weeks`) and `--no-value` marks a rule that is never typed — see the `apply-to-jobs` skill (its recording reference)
+   § The `qa[]` answer format. This is what saves the first real `apply-to-jobs` run from
    stopping on nearly every vacancy. `qa[]` is for facts, policies and short answers —
    if the user starts telling a story (a project, a problem they solved), stop and
    hand it to the `import-stories` skill instead. At minimum, seed:

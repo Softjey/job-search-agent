@@ -24,7 +24,7 @@ happily still list it as active. Cheapest triage: navigate the posting and test
 whether the body text matches an expiry phrase in the site's own language,
 plus whether any apply control exists at all. One JS call per vacancy beats
 discovering it after generating a resume. Such a posting is dead for everyone:
-close it out as `NOT_INTERESTED` with the reason (SKILL.md Phase 1 step 3),
+close it out as `ARCHIVED` with the reason (SKILL.md Phase 1 step 3),
 never APPLIED.
 
 **Multi-step, progress is saved server-side.** Steps: contact → location →
@@ -73,7 +73,7 @@ the named company, plus a confirmation e-mail. Match on the URL.
 - The vacancy's `applyTarget` (or `get_apply_target({vacancyId})` in the OneTap MCP) returns the exact Indeed `viewjob?jk=…` URL — no
   need to search Indeed for a posting.
 - A posting that Indeed marks as expired (the Ukrainian UI says the posting's validity period on Indeed has ended) is dead: close it
-  as `NOT_INTERESTED`. The Cloudflare gate on `pl.indeed.com` cleared by itself after ~10 s on the
+  as `ARCHIVED`. The Cloudflare gate on `pl.indeed.com` cleared by itself after ~10 s on the
   second visit; do not interact with it.
 - External postings: the "Apply on company site" anchor opens `…/applystart` in a new tab; set
   `target='_self'` and click to stay in the managed tab.

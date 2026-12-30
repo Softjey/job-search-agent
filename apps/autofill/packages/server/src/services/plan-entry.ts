@@ -28,7 +28,7 @@ export function toPlanEntry(id: string, r: ClassifyResult): PlanEntry {
         id,
         action: 'manual',
         reason: 'review',
-        ...(r.why ? { hint: r.why } : {}),
+        ...(r.why ? { hint: reviewHint(r) } : {}),
         candidates: (r.candidates ?? []).map((c) => ({
           id: c.id,
           question: c.q,
@@ -58,6 +58,15 @@ export function toPlanEntry(id: string, r: ClassifyResult): PlanEntry {
       return { id, action: 'set', value, source: r.source ?? 'profile' };
     }
   }
+}
+
+/**
+ * The agent sees only the hint, so it carries the best candidate: judging "is this the same
+ * question" then needs no second lookup.
+ */
+function reviewHint(r: ClassifyResult): string {
+  const best = r.candidates?.[0];
+  return best ? `${r.why}. ${best.id}: "${best.q}" => "${best.a}"` : (r.why ?? '');
 }
 
 /** "b2 — pick…" -> "B2"; "native level" -> "Native". */

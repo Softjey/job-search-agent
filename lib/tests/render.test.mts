@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,8 +10,8 @@ import {
   readCvName, renderSkills, skillsLine, slug, validate,
 } from '../render.mts';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const SCRIPT = join(ROOT, '.claude/skills/resume-render/render.mts');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const SCRIPT = join(ROOT, 'lib/render.mts');
 const EXAMPLE_BASE = join(ROOT, 'templates/data-repo/CV_Base.example.html');
 
 const HEAD = '<html><head><style>.a{font-weight:700}.b{font-size:10pt}</style></head><body>'
@@ -276,5 +276,85 @@ describe('command line', () => {
       assert.equal(readFileSync(join(dir, 'cv.html'), 'utf8'), 'keep me');
       assert.equal(run(['blocks.md', '--base=base.html', '--out=cv.html', '--force'], dir).status, 0);
     });
+  });
+
+  it('repeats a run that would write the same file, so a failed PDF step can be retried', () => {
+    withFiles(page('<p><span>[skills placeholder]</span></p>'), BLOCKS_MD, (dir) => {
+      const build = () => run(['blocks.md', '--base=base.html', '--out=cv.html'], dir);
+      assert.equal(build().status, 0);
+      assert.equal(build().status, 0);
+    });
+  });
+});
+
+describe('blocks and folder names', () => {
+  it('drops a bullet in front of a category, and keeps a non-Latin company name', async () => {
+    const { parseBlocks, slug } = await import('../render.mts');
+    assert.equal(parseBlocks('Skills:\n- Backend: Node.js\n• Frontend: React').skills.map((s) => s.category).join(), 'Backend,Frontend');
+    assert.equal(slug('Яндекс Такси'.normalize('NFC')).length > 0, true);
+    assert.equal(slug('Łódź Acme'), 'odz-Acme');
+  });
+});
+
+describe('acceptance review 1', () => {
+  it('drops any dash bullet and keeps hyphenated or mixed non-Latin company names apart', async () => {
+    const { parseBlocks, slug } = await import('../render.mts');
+    assert.equal(parseBlocks('Skills:\n– A: x\n— B: y\n+ C: z').skills.map((s) => s.category).join(), 'A,B,C');
+    assert.equal(slug('Ростелеком-Солар'), 'Ростелеком-Солар');
+    assert.equal(slug('Яндекс 360'), 'Яндекс-360');
+    assert.equal(slug('Acme, Inc.'), 'Acme-Inc');
+  });
+});
+
+describe('the folder autofill looks a resume up by', () => {
+  const folder = async (flags: [string, string][]) => {
+    const { outputPath } = await import('../render.mts');
+    return dirname(outputPath({ title: 'Dev', summary: '', skills: [] }, new Map(flags))).split('/').at(-1);
+  };
+  const id = 'cmtgy8k2j0001abcd1234efgh';
+
+  it('is <Company>_<vacancyId>-<Title>', async () => {
+    assert.equal(await folder([['company', 'Acme'], ['vacancy', id]]), `Acme_${id}-Dev`);
+    assert.equal(await folder([['company', `Acme_${id}`], ['vacancy', id]]), `Acme_${id}-Dev`);
+    assert.equal(await folder([['vacancy', id]]), `_${id}-Dev`);
+    assert.equal(await folder([['company', 'AI_Яндекс'], ['vacancy', id]]), `AI-Яндекс_${id}-Dev`);
+  });
+
+  it('is the one the vacancy already has, loose or in SAVED, whatever the title is now', () => {
+    const out = tempDir();
+    const place = (flags: [string, string][]) => dirname(outputPath({ ...BLOCKS, title: 'Lead Dev' }, new Map(flags), out));
+    const known: [string, string][] = [['company', 'Acme'], ['vacancy', id]];
+    try {
+      mkdirSync(join(out, 'APPLIED', `Acme_${id}-Dev`), { recursive: true });
+      assert.equal(place(known), join(out, `Acme_${id}-Lead-Dev`), 'a sent resume is history');
+      mkdirSync(join(out, 'SAVED', `Acme_${id}-Dev`), { recursive: true });
+      assert.equal(place(known), join(out, 'SAVED', `Acme_${id}-Dev`));
+      mkdirSync(join(out, `Acme_${id}-Senior-Dev`));
+      utimesSync(join(out, 'SAVED', `Acme_${id}-Dev`), new Date(0), new Date(0));
+      assert.equal(place(known), join(out, `Acme_${id}-Senior-Dev`), 'the later of two');
+      assert.equal(place([['company', 'Acme']]), join(out, 'Acme-Lead-Dev'));
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('shortens a long company and never the id', async () => {
+    const name = await folder([['company', 'International Business Consulting Group'.repeat(3)], ['vacancy', id]]);
+    assert.ok(name!.endsWith(`_${id}-Dev`), name);
+    assert.ok(name!.split('-Dev')[0]!.length <= 60, name);
+  });
+
+  it('refuses a value that is not a vacancy id', async () => {
+    const { vacancyProblem } = await import('../render.mts');
+    for (const bad of ['', 'true', 'unknown', 'abc', 'CMTGY8K2J0001ABCD1234EFGH', 'https://onetap.work/job?id=abc', '../x', 'a'.repeat(300)]) {
+      assert.ok(vacancyProblem(new Map([['vacancy', bad]])), bad);
+    }
+    assert.equal(vacancyProblem(new Map([['vacancy', id]])), null);
+    assert.equal(vacancyProblem(new Map()), null);
+  });
+
+  it('keeps the underscore after a non-Latin company name', async () => {
+    assert.equal(await folder([['company', `Яндекс_${id}`]]), `Яндекс_${id}-Dev`);
+    assert.equal(await folder([['company', 'Яндекс'], ['vacancy', id]]), `Яндекс_${id}-Dev`);
   });
 });

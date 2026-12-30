@@ -171,8 +171,8 @@ one per form.
 
 ## Sign-in and sign-up: the Applier Passwords panel
 
-The autofill extension doubles as the user's password manager (`SKILL.md` § Portals that
-require an account). It adds a small panel to the **bottom-left** of any page that shows a
+The autofill extension doubles as the user's password manager
+(`reference/accounts.md`). It adds a small panel to the **bottom-left** of any page that shows a
 sign-in or sign-up form (the form filler's own panel is bottom-right). Both live in open
 shadow roots, so `find` / `read_page` reach them by their accessible names:
 

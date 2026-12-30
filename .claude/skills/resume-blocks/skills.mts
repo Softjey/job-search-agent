@@ -116,7 +116,8 @@ function similarity(query: string, name: string): number {
   const qc = compact(query);
   const nc = compact(name);
   if (qc === nc) return 0.97;
-  if (qc.replace(TAIL_NOISE, '') === nc.replace(TAIL_NOISE, '')) return 0.95;
+  // "CSS" and "SQL" are both nothing but noise, which must not make them one skill
+  if (qc.replace(TAIL_NOISE, '') !== '' && qc.replace(TAIL_NOISE, '') === nc.replace(TAIL_NOISE, '')) return 0.95;
 
   // "TanStack Query / React Query" — several spellings of the same skill
   const parts = name.split('/').map((p) => p.trim()).filter((p) => p.length > 2);
@@ -502,7 +503,8 @@ function main(argv: string[]) {
   if (command === 'check') {
     const [draftPath, ...vacancyTerms] = rest;
     if (!draftPath || vacancyTerms.length === 0) { console.error(USAGE); process.exit(2); }
-    const draft = readFileSync(resolve(process.cwd(), draftPath), 'utf8');
+    // "-" reads the draft from stdin, so a caller needs no temporary file
+    const draft = readFileSync(draftPath === '-' ? 0 : resolve(process.cwd(), draftPath), 'utf8');
     const report = check(draft, vacancyTerms, skills);
     process.stdout.write(asJson ? `${JSON.stringify(report, null, 2)}\n` : renderCheck(report));
     const blocking = report.missing.length + report.forbidden.length
@@ -513,7 +515,7 @@ function main(argv: string[]) {
   if (command === 'overlap') {
     const [summaryPath, vacancyPath] = rest;
     if (!summaryPath || !vacancyPath) { console.error(USAGE); process.exit(2); }
-    const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+    const read = (path: string) => readFileSync(path === '-' ? 0 : resolve(process.cwd(), path), 'utf8');
     // the base CV lies next to skills.csv
     const basePath = resolve(dirname(csvPath), 'CV_Base.html');
     const baseCv = existsSync(basePath) ? read(basePath) : '';

@@ -13,13 +13,13 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve, relative, join, basename, extname } from 'node:path';
-import { tmpdir, homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, '../../..');
+const ROOT = resolve(HERE, '..');
 
 /** Default page width, mm (A4 — what the base resume is laid out for). */
 const WIDTH_MM = 210;
@@ -47,6 +47,9 @@ function browserCandidates() {
   fromCache(join(home, 'Library/Caches/ms-playwright'), 'chrome-mac-arm64', 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
   fromCache(join(home, 'Library/Caches/ms-playwright'), 'chrome-mac', 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
   fromCache(join(home, '.cache/puppeteer/chrome'), 'chrome-mac-arm64', 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+  fromCache(join(home, '.cache/ms-playwright'), 'chrome-linux64', 'chrome');
+  fromCache(join(home, '.cache/ms-playwright'), 'chrome-linux', 'chrome');
+  fromCache(join(home, '.cache/puppeteer/chrome'), 'chrome-linux64', 'chrome');
 
   list.push(
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -57,6 +60,8 @@ function browserCandidates() {
     '/usr/bin/google-chrome',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/brave-browser',
   );
   return list;
 }
@@ -117,6 +122,15 @@ function stopBrowser(child: ChildProcess) {
     child.once('exit', () => { clearTimeout(timer); ok(); });
     child.kill();
   });
+}
+
+/** The browser's helper processes can still be writing after it exits, so one attempt is not enough. */
+async function removeProfile(dir: string) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    await new Promise((ok) => setTimeout(ok, 100));
+    if (!existsSync(dir)) return;
+  }
 }
 
 interface Pending {
@@ -219,8 +233,19 @@ interface RenderOptions {
   sideMm: number | null;
 }
 
+/** Inside the repo, so a run leaves nothing elsewhere; an installed plugin's folder may be read-only. */
+function makeProfile() {
+  const local = join(ROOT, '.tmp');
+  try {
+    mkdirSync(local, { recursive: true });
+    return mkdtempSync(join(local, 'resume-pdf-'));
+  } catch {
+    return mkdtempSync(join(tmpdir(), 'resume-pdf-'));
+  }
+}
+
 async function renderPdf(htmlPath: string, { binary, widthMm, padMm, scale, sideMm }: RenderOptions) {
-  const profileDir = mkdtempSync(join(tmpdir(), 'resume-pdf-'));
+  const profileDir = makeProfile();
   const { child, wsUrl } = launch(binary, profileDir);
   let cdp: Awaited<ReturnType<typeof connect>> | undefined;
 
@@ -290,9 +315,7 @@ async function renderPdf(htmlPath: string, { binary, widthMm, padMm, scale, side
     try { await cdp?.send('Browser.close'); } catch { /* the browser may already be gone */ }
     cdp?.close();
     await stopBrowser(child);
-    try {
-      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    await removeProfile(profileDir);
   }
 }
 

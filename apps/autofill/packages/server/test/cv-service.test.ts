@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -37,6 +37,28 @@ describe('CvService', () => {
     expect((await new CvService(resolverWith(config)).list()).map((c) => c.id)).toEqual([
       'SAVED/Acme_1-Dev',
     ]);
+  });
+
+  it('offers a new build before it is sorted, and one CV per vacancy: the newest', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'repo-'));
+    const id = 'cmtgy8k2j0001abcd1234efgh';
+    const put = async (folder: string, text: string, day: number) => {
+      await mkdir(join(repo, 'out', folder), { recursive: true });
+      const file = join(repo, 'out', folder, 'CV.pdf');
+      await writeFile(file, text);
+      await utimes(file, day, day);
+    };
+    await put(`SAVED/Acme_${id}-Dev`, 'old', 1);
+    await put(`Acme_${id}-Lead-Dev`, 'revised', 2);
+    await put('SAVED/Beta-Dev', 'no id', 3);
+    await put(`APPLIED/Gone_cmtgy8k2j0002abcd1234efgh-Dev`, 'sent', 4);
+    const cvs = new CvService(resolverWith({ paths: { resumeRepo: repo } }));
+    expect((await cvs.list()).map((c) => c.id)).toEqual(['SAVED/Beta-Dev', `Acme_${id}-Lead-Dev`]);
+    expect(await cvs.read(`Acme_${id}-Lead-Dev`)).toMatchObject({
+      base64: Buffer.from('revised').toString('base64'),
+    });
+    expect(await cvs.read(`SAVED/Acme_${id}-Dev`)).toBeNull();
+    expect(await cvs.read(`APPLIED/Gone_cmtgy8k2j0002abcd1234efgh-Dev`)).toBeNull();
   });
 
   it('returns nothing, and no base file, when nothing is configured or the path is missing', async () => {

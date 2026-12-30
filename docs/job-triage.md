@@ -103,7 +103,7 @@ how to create it. `data/README.md` maps every file in it; the repo map is in the
 - **LinkedIn reading uses unofficial, logged-out endpoints.** Scraping is against
   LinkedIn's terms, they can change without notice, and heavy use from your IP gets
   throttled. The scripts are deliberately slow (a pause between requests, a low cap on
-  parallel fetches); `SKILL.md` § When LinkedIn breaks covers the failures.
+  parallel fetches); `reference/linkedin-breaks.md` covers the failures.
 - **LinkedIn write-back acts on your real account.** Bookmarking keepers is on by
   request; dismissing rejections is off by default and never assumed, because a sweep
   can mean thousands of writes. Automating a logged-in session can get an account

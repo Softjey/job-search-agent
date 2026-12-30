@@ -3,5 +3,5 @@
   "version": "0.0.0",
   "description": "Triage vacancies against the candidate's criteria, tailor a resume to each, and apply from the user's own profile, never inventing an answer.",
   "skills": "./.claude/skills/",
-  "agents": ["./.claude/agents/triage-judge.md"]
+  "agents": ["./.claude/agents/triage-judge.md", "./.claude/agents/resume-writer.md"]
 }

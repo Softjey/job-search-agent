@@ -4,7 +4,7 @@
 
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +68,18 @@ test("check-resume: reports an unconfigured resume as unusable", () => {
   const r = run("check-resume.mts");
   assert.equal(r.status, 1);
   assert.match(r.stdout, /no resume configured/);
+});
+
+test("check-resume: counts a build that is not sorted by status yet", () => {
+  const original = readFileSync(join(data, "apply-config.json"), "utf8");
+  const repo = join(data, "resume-repo");
+  mkdirSync(join(repo, "out", "Acme_1-Dev"), { recursive: true });
+  writeFileSync(join(repo, "out", "Acme_1-Dev", "CV.pdf"), "pdf");
+  writeFileSync(join(data, "apply-config.json"), JSON.stringify({ ...JSON.parse(original), paths: { resumeRepo: repo } }));
+  const r = run("check-resume.mts");
+  writeFileSync(join(data, "apply-config.json"), original);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /1 finished PDF\(s\).*Acme_1-Dev/);
 });
 
 test("check-server: reports a stopped server and says how to start it", () => {

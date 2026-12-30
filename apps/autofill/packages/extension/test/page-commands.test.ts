@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { formAddress } from '../src/adapters';
 import { justjoin } from '../src/adapters/justjoin';
+import { lever } from '../src/adapters/lever';
+import { teamtailor } from '../src/adapters/teamtailor';
 import { openForm } from '../src/core/open-form';
 import { pageFill, pageRead, pageSubmit, pickCv } from '../src/core/page-commands';
 import { fakeBackend, fixture, when } from './helpers';
@@ -78,7 +81,66 @@ describe('openForm', () => {
     document.body.innerHTML = '<p>offer expired</p>';
     expect(await openForm({ adapter: justjoin, doc: document, sleep: instantly })).toEqual({
       open: false,
+      closed: 'expired',
     });
+  });
+
+  it('waits for a form the page paints late, on a site with no Apply button of its own', async () => {
+    let polls = 0;
+    const out = await openForm({
+      adapter: lever,
+      doc: document,
+      sleep: async () => {
+        if (++polls === 5) document.body.innerHTML = fixture('lever.html');
+      },
+    });
+    expect(out).toEqual({ open: true });
+  });
+
+  it('does not call a live page without a form expired', async () => {
+    document.body.innerHTML = '<h1>Backend Developer</h1><p>Join our team</p>';
+    expect(await openForm({ adapter: lever, doc: document, sleep: instantly })).toEqual({
+      open: false,
+      closed: 'no-form',
+    });
+  });
+
+  it('presses Teamtailor’s Apply, not "Apply with LinkedIn", and waits for the slow mount', async () => {
+    document.body.innerHTML =
+      '<button id="li">Apply with LinkedIn</button><button id="go">Apply now</button>';
+    let clicked = false;
+    let polls = 0;
+    document.getElementById('go')?.addEventListener('click', () => (clicked = true));
+    const out = await openForm({
+      adapter: teamtailor,
+      doc: document,
+      sleep: async () => {
+        if (clicked && ++polls === 40) document.body.innerHTML = fixture('teamtailor.html');
+      },
+    });
+    expect(out).toEqual({ open: true });
+  });
+});
+
+it('an offer that still has its Apply button is never called expired', async () => {
+  document.body.innerHTML =
+    '<button>Apply now</button><footer>If the job is no longer available, write to us</footer>';
+  expect(await openForm({ adapter: teamtailor, doc: document, sleep: instantly })).toEqual({
+    open: false,
+    closed: 'apply-did-nothing',
+  });
+});
+
+describe('formAddress', () => {
+  const id = '0b3f6f7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+  it.each([
+    [`https://jobs.lever.co/acme/${id}?src=x`, `https://jobs.lever.co/acme/${id}/apply?src=x`],
+    [`https://jobs.lever.co/acme/${id}/apply`, `https://jobs.lever.co/acme/${id}/apply`],
+    [`https://jobs.ashbyhq.com/acme/${id}`, `https://jobs.ashbyhq.com/acme/${id}/application`],
+    ['https://jobs.ashbyhq.com/acme', 'https://jobs.ashbyhq.com/acme'],
+    ['https://justjoin.it/job-offer/acme-dev', 'https://justjoin.it/job-offer/acme-dev'],
+  ])('%s', (posting, form) => {
+    expect(formAddress(posting)).toBe(form);
   });
 });
 
@@ -125,7 +187,7 @@ describe('pageFill', () => {
       { adapter: justjoin, backend: fakeBackend(rules), doc: document, sleep: instantly },
       { openForm: true },
     );
-    expect(out).toMatchObject({ formOpen: false, filled: 0 });
+    expect(out).toMatchObject({ formOpen: false, closed: 'expired', filled: 0 });
     expect(out.token).toBeUndefined();
   });
 
@@ -141,6 +203,13 @@ describe('pageFill', () => {
 });
 
 describe('pageRead', () => {
+  it('reads nothing off a page whose form has closed', async () => {
+    document.body.innerHTML = '<label>Search jobs <input type="text" value="react" /></label>';
+    await expect(
+      pageRead({ adapter: justjoin, backend: fakeBackend([]), doc: document, sleep: instantly }),
+    ).rejects.toThrow('No form on this page');
+  });
+
   it('reports what the page shows now', async () => {
     offerPage();
     const deps = {

@@ -16,7 +16,7 @@ its root: clone this repo there, or make `data` a symlink to it.
 | `linkedin/session.json` | LinkedIn cookies for save and dismiss (git-ignored, optional) |
 | `skills.csv` | skill ratings 0–5, the source `resume-blocks` writes a resume from |
 | `CV_Base.html` | the base resume with the `[Position placeholder]`, `[Summary placeholder]` and `[skills placeholder]` placeholders |
-| `resume-config.json` | `resumeFileName`, the file name a recruiter sees |
+| `resume-config.json` | `resumeFileName`, the file name a recruiter sees; optional `softwareSince`, the year my commercial software work began, for when a job title in the CV does not say so |
 | `out/` | generated resumes, one folder per vacancy, sorted by status by `organize-by-status` |
 | `profile.json` | structured facts about me plus the `qa[]` bank of form answers (`profile-interview`, `profile-qa.mts`) |
 | `apply-config.json` | the resume to send and the vocabulary of the languages my applications are written in |

@@ -57,7 +57,7 @@ that essay questions are answered from. After that:
   application (`paths.baseResume`).
 - **A resume tailored per vacancy** — by this repo's own resume skills, from your
   `skills.csv` and `CV_Base.html` in `data/` ([guide](docs/resume.md)). Finished PDFs land
-  in `data/out/SAVED/<Company>_<vacancyId>-<Title>/`.
+  in `data/out/<Company>_<vacancyId>-<Title>/`; `organize-by-status` sorts them into `SAVED/` and so on.
 
 ## Limits worth knowing
 

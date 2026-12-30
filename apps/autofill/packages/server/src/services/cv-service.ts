@@ -8,14 +8,19 @@ interface CvEntry extends CvSummary {
   mtimeMs: number;
 }
 
-/** Only vacancies still to apply to. Applied/rejected CVs are history, not candidates. */
-const STATUS_DIRS = ['SAVED'] as const;
+/**
+ * Only vacancies still to apply to: `out/` itself, where a new build lands until it is sorted, and
+ * SAVED. Applied/rejected CVs are history, not candidates.
+ */
+const CANDIDATE_DIRS = ['', 'SAVED'] as const;
+
+const VACANCY_ID = /_([a-z0-9]{20,30})(?=-|$)/;
 
 /** Id of the single CV a user without a resume repo points `paths.baseResume` at. */
 const BASE_ID = 'base';
 
 /**
- * Tailored CVs live in <resumeRepo>/out/<STATUS>/<Company>_<vacancyId>-<Title>/.
+ * Tailored CVs live in <resumeRepo>/out/[<STATUS>/]<Company>_<vacancyId>-<Title>/.
  * Ids are only ever accepted from this listing, never used as paths, so a
  * crafted id cannot escape the out/ tree.
  */
@@ -45,7 +50,7 @@ export class CvService {
     const out = this.outDir ?? (paths?.resumeRepo ? join(paths.resumeRepo, 'out') : undefined);
     const entries: CvEntry[] = [];
     if (!out) return this.baseOnly(paths?.baseResume);
-    for (const status of STATUS_DIRS) {
+    for (const status of CANDIDATE_DIRS) {
       const base = join(out, status);
       const dirs = await readdir(base).catch(() => [] as string[]);
       for (const dir of dirs) {
@@ -54,7 +59,7 @@ export class CvService {
         if (!pdf) continue;
         const file = join(base, dir, pdf);
         entries.push({
-          id: `${status}/${dir}`,
+          id: status ? `${status}/${dir}` : dir,
           label: dir,
           file,
           mtimeMs: (await stat(file)).mtimeMs,
@@ -62,7 +67,7 @@ export class CvService {
       }
     }
     if (entries.length === 0) return this.baseOnly(paths?.baseResume);
-    return entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return newestPerVacancy(entries.sort((a, b) => b.mtimeMs - a.mtimeMs));
   }
 
   /** One resume for every vacancy: no tailoring, just the user's own PDF. */
@@ -72,4 +77,16 @@ export class CvService {
     if (!info?.isFile()) return [];
     return [{ id: BASE_ID, label: 'Base resume', file, mtimeMs: info.mtimeMs }];
   }
+}
+
+/** Two folders of one vacancy are two versions of its CV, and only the later one may be sent. */
+function newestPerVacancy(newestFirst: CvEntry[]): CvEntry[] {
+  const seen = new Set<string>();
+  return newestFirst.filter(({ label }) => {
+    const vacancy = VACANCY_ID.exec(label)?.[1];
+    if (!vacancy) return true;
+    if (seen.has(vacancy)) return false;
+    seen.add(vacancy);
+    return true;
+  });
 }

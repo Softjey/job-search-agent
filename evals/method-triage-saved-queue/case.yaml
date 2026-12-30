@@ -6,7 +6,7 @@ context:
 execution:
   prompt: |
     разложи мои сохранённые вакансии по способу подачи. браузера сейчас нет, и наружу в сеть тоже не выйти — что не определяется без них, так и отметь.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   max_turns: 80
   timeout_seconds: 1800
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, ToolSearch]

@@ -301,6 +301,34 @@ describe("chunk", () => {
   });
 });
 
+describe("chunk size caps", () => {
+  type Manifest = { chunks: { file: string; refs: string[] }[]; agents: { chunks: string[] }[] };
+  const manifestOf = async (lengths: number[], agents = 2): Promise<Manifest> => {
+    const items = lengths.map((n, i) => ({ ref: `onetap:${i}`, title: "Dev", description: "x".repeat(n) }));
+    const dir = join(tmp, "out");
+    const { code } = await cli("chunk", "--batch", file("batch.json", { items }), "-o", dir,
+      "--max-chars", "5000", "--agents", String(agents), "--agent-chars", "20000");
+    expect(code).toBe(0);
+    return readJsonFile(join(dir, "manifest.json"));
+  };
+
+  it("stops a file at the character cap and loses nothing", async () => {
+    const { chunks } = await manifestOf([2000, 2000, 2000, 9000, 100]);
+    expect(chunks.map((c) => c.refs.length)).toEqual([2, 1, 1, 1]);
+    expect(chunks.flatMap((c) => c.refs)).toEqual([0, 1, 2, 3, 4].map((i) => `onetap:${i}`));
+  });
+
+  it("gives a large batch more judges than run at once", async () => {
+    const { agents, chunks } = await manifestOf(Array(20).fill(4000));
+    expect(agents.length).toBeGreaterThan(2);
+    expect(agents.flatMap((a) => a.chunks).sort()).toEqual(chunks.map((c) => c.file));
+  });
+
+  it("gives a small batch no idle judge", async () => {
+    expect((await manifestOf([100], 5)).agents).toHaveLength(1);
+  });
+});
+
 describe("route", () => {
   const run = async (verdicts: unknown, ...flags: string[]) => {
     const { out, err, code } = await cli("route", file("verdicts.json", verdicts), "--batch", join(tmp, "batch.json"), ...flags);
@@ -310,6 +338,22 @@ describe("route", () => {
     result.onetap_bulk_update_applications.items.map((i) => [i.vacancyId, i.status]);
 
   beforeEach(() => void file("batch.json", { items: [{ ref: "onetap:9", unreadable: "posting removed" }] }));
+
+  it("with -o keeps the descriptions out of the answer", async () => {
+    file("batch.json", { items: [{ ref: "linkedin:7", company: "Acme", title: "Dev", description: "long text ".repeat(500) }] });
+    const path = join(tmp, "calls.json");
+    const { out } = await cli("route", file("verdicts.json", [
+      { ref: "linkedin:7", verdict: "SAVED", reason: "Fits." },
+      { ref: "onetap:3", verdict: "UNDECIDED", question: "City X?" },
+    ]), "--batch", join(tmp, "batch.json"), "-o", path);
+    expect(out.length).toBeLessThan(1000);
+    expect(JSON.parse(out)).toMatchObject({
+      out: path,
+      linkedin_create_custom_vacancy: ["[0] 7: Acme - Dev"],
+      undecided: [{ ref: "onetap:3", question: "City X?" }],
+    });
+    expect(readJsonFile(path).linkedin_create_custom_vacancy[0].description).toHaveLength(5000);
+  });
 
   it("writes final verdicts", async () => {
     const { result } = await run([

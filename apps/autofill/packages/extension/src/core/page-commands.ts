@@ -55,11 +55,6 @@ export function pickCv(
 }
 
 function summarise(report: FillReport, doc: Document, adapter: SiteAdapter): FillSummary {
-  const note = (o: FillReport['outcomes'][number]): string | undefined => {
-    if (o.status === 'filled') return o.detail;
-    if (o.status === 'manual') return o.reason;
-    return o.why;
-  };
   return {
     adapter: adapter.id,
     url: doc.location.href,
@@ -78,10 +73,9 @@ function summarise(report: FillReport, doc: Document, adapter: SiteAdapter): Fil
       o.status === 'filled' && o.detail ? [{ label: o.label, detail: o.detail }] : [],
     ),
     belowFloor: report.manual.some((o) => o.reason === 'below-floor'),
-    fields: report.outcomes.map((o) => {
-      const n = note(o);
-      return { label: o.label, status: o.status, ...(n ? { note: n } : {}) };
-    }),
+    left: report.outcomes.flatMap((o) =>
+      o.status === 'left' ? [{ label: o.label, why: o.why }] : [],
+    ),
   };
 }
 
@@ -91,18 +85,18 @@ export async function pageFill(
 ): Promise<FillSummary> {
   const { adapter, backend, doc } = deps;
   lastRun = null;
-  const empty = (external?: string): FillSummary => ({
+  const empty = (why: Pick<FillSummary, 'external' | 'closed'>): FillSummary => ({
     adapter: adapter.id,
     url: doc.location.href,
     formOpen: false,
-    ...(external ? { external } : {}),
+    ...why,
     filled: 0,
     cv: 'not-asked',
     manual: [],
     failed: [],
     choices: [],
     belowFloor: false,
-    fields: [],
+    left: [],
   });
 
   if (opts.openForm) {
@@ -112,9 +106,13 @@ export async function pageFill(
       ...(deps.spawned ? { spawned: deps.spawned } : {}),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     });
-    if (!opened.open) return empty(opened.external);
+    if (!opened.open) {
+      return empty(
+        'external' in opened ? { external: opened.external } : { closed: opened.closed },
+      );
+    }
   } else if (!formIsOpen(adapter, doc)) {
-    return empty();
+    return empty({ closed: 'no-form' });
   }
 
   const cvs = (await backend.cvs()).cvs;
@@ -169,7 +167,8 @@ function valueOf(control: Control): string {
 }
 
 export async function pageRead({ adapter, doc }: PageDeps): Promise<FormField[]> {
-  const root = adapter.scope?.(doc) ?? doc;
+  // Never the whole page in place of a closed form: a board's search box is not an answer.
+  const root = adapter.scope ? adapter.scope(doc) : doc;
   if (!root) throw new Error('No form on this page.');
   const controls = await scan(root, adapter);
   return controls.map((c) => ({

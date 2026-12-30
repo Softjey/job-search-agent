@@ -38,6 +38,10 @@ export interface SiteAdapter {
    * the extension to open the form (autofill_open_and_fill); the panel waits for you to open it.
    */
   opener?(doc: Document): HTMLElement | null;
+  /** How long the form takes to show after `opener` is pressed. Default 2 s. */
+  readonly formMountMs?: number;
+  /** The form's own address for a posting URL, when it is a separate page (Lever, Ashby). */
+  formUrl?(posting: URL): URL | null;
   /** The button that sends the application, inside the form `scope` found. Agent command only. */
   submitButton?(root: ParentNode): HTMLElement | null;
   /** Has the site confirmed the application went through? */

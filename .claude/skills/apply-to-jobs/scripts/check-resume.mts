@@ -24,17 +24,17 @@ if (resumeRepo) {
     say(`resumeRepo: ${resumeRepo} does not exist`);
     ok = false;
   } else {
-    const saved = join(resumeRepo, "out", "SAVED");
-    const pdfs = (isDir(saved) ? readdirSync(saved) : []).filter(
-      (d) =>
-        isDir(join(saved, d)) &&
-        readdirSync(join(saved, d)).some((f) => /\.pdf$/i.test(f)),
+    const out = join(resumeRepo, "out");
+    const pdfs = [out, join(out, "SAVED")].flatMap((parent) =>
+      (isDir(parent) ? readdirSync(parent) : []).filter(
+        (d) => isDir(join(parent, d)) && readdirSync(join(parent, d)).some((f) => /\.pdf$/i.test(f)),
+      ),
     );
     say(`mode: tailored — ${resumeRepo}`);
     say(
       pdfs.length
-        ? `  ${pdfs.length} finished PDF(s) in out/SAVED/ (e.g. ${pdfs[0]})`
-        : "  no PDFs in out/SAVED/<Company>_<vacancyId>-<Title>/ yet — build one for a SAVED vacancy",
+        ? `  ${pdfs.length} finished PDF(s) in out/ and out/SAVED/ (e.g. ${pdfs[0]})`
+        : "  no PDFs in out/<Company>_<vacancyId>-<Title>/ or out/SAVED/ yet — build one for a SAVED vacancy",
     );
     if (!pdfs.length && !baseResume) say("  (add paths.baseResume as a fallback if you want one)");
   }

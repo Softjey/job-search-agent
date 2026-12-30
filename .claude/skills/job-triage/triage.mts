@@ -574,11 +574,15 @@ const VACANCY_FIELDS = [
   "cityIds", "countryIds", "categoryIds",
 ];
 
+/** What `route -o` still prints, when there is any. */
+const BRIEF_FIELDS = ["undecided", "onetap_unreadable", "dropped", "linkedin_applied", "ledger_written"];
+
 type OnetapUpdate = { vacancyId: string; status: string; notes: string };
 type LinkedinAction = { job_id: string; verdict: FinalVerdict; action: "save" | "dismiss" };
 type RouteArgs = {
   verdicts: string;
   batch: string | null;
+  out: string | null;
   only: Source | null;
   apply_linkedin: boolean;
   dismiss_rejections: boolean;
@@ -780,7 +784,20 @@ function route(args: RouteArgs): void {
       + "have gone through)\n");
   }
 
-  print(dumps(result, { indent: 2 }));
+  if (!args.out) {
+    print(dumps(result, { indent: 2 }));
+    return;
+  }
+  // The payloads carry whole descriptions. They go to the file once; what is printed is what
+  // the agent acts on, and the create calls by index.
+  writeFileSync(args.out, dumps(result, { indent: 1 }));
+  const brief: Record<string, unknown> = { out: absolute(args.out), counts: result.counts };
+  for (const key of BRIEF_FIELDS) if (isFilled(result[key])) brief[key] = result[key];
+  if (creates.length) {
+    const ids = ledger.filter((entry) => entry.verdict === "SAVED").map((entry) => entry.job_id);
+    brief.linkedin_create_custom_vacancy = creates.map((call, i) => `[${i}] ${ids[i]}: ${call.companyName} - ${call.title}`);
+  }
+  print(dumps(brief));
 }
 
 function applyOnLinkedin(actions: LinkedinAction[], isDryRun: boolean): Applied {
@@ -853,28 +870,52 @@ function renderItem(n: number, item: Item): string {
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Runs of rendered postings: at most `size` postings and `maxChars` characters
+ * each, so a judge reads a file in one call. A posting longer than the cap gets
+ * a file of its own.
+ */
+function splitChunks(items: Item[], size: number, maxChars: number): { refs: string[]; text: string; chars: number }[] {
+  const parts: { refs: string[]; text: string; chars: number }[] = [];
+  for (const [i, item] of items.entries()) {
+    const text = renderItem(i + 1, item);
+    const chars = charLength(text);
+    const part = parts.at(-1);
+    if (!part || part.refs.length >= size || part.chars + chars > maxChars) {
+      parts.push({ refs: [item.ref], text, chars });
+      continue;
+    }
+    part.refs.push(item.ref);
+    part.text += text;
+    part.chars += chars;
+  }
+  return parts;
+}
+
+type ChunkArgs = {
+  batch: string; out_dir: string; size: number; max_chars: number; agents: number; agent_chars: number;
+};
+
 /** Split a batch into files for parallel judges, balanced across agents. */
-function chunk(args: { batch: string; out_dir: string; size: number; agents: number }): void {
+function chunk(args: ChunkArgs): void {
   if (args.size < 1) exit("--size must be at least 1");
+  if (args.agent_chars < 1) exit("--agent-chars must be at least 1");
   const items = loadItems(args.batch);
   mkdirSync(args.out_dir, { recursive: true });
-  const chunks = [];
-  for (let start = 0; start < items.length; start += args.size) {
-    const part = items.slice(start, start + args.size);
-    const text = part.map((item, i) => renderItem(start + i + 1, item)).join("");
-    const number = String(chunks.length).padStart(3, "0");
+  const chunks = splitChunks(items, args.size, args.max_chars).map(({ refs, text, chars }, i) => {
+    const number = String(i).padStart(3, "0");
     writeFileSync(join(args.out_dir, `chunk_${number}.txt`), text);
-    chunks.push({
-      file: `chunk_${number}.txt`,
-      verdicts: `v_${number}.json`,
-      refs: part.map((item) => item.ref),
-      chars: charLength(text),
-    });
-  }
+    return { file: `chunk_${number}.txt`, verdicts: `v_${number}.json`, refs, chars };
+  });
 
   // Biggest files first, each to the least-loaded agent, so the agents finish
   // together instead of one of them carrying all the long postings.
-  const agents = Array.from({ length: Math.max(1, args.agents) }, () => ({ chunks: [] as string[], chars: 0 }));
+  // An agent re-reads its whole context on every call, so one that carries 60 chunks pays
+  // for the first of them 60 times. More, shorter-lived agents judge the same postings.
+  const total = chunks.reduce((sum, { chars }) => sum + chars, 0);
+  const atOnce = Math.max(1, args.agents);
+  const count = Math.min(Math.max(atOnce, Math.ceil(total / args.agent_chars)), Math.max(1, chunks.length));
+  const agents = Array.from({ length: count }, () => ({ chunks: [] as string[], chars: 0 }));
   for (const { file, chars } of [...chunks].sort((a, b) => b.chars - a.chars)) {
     const agent = agents.reduce((least, other) => (other.chars < least.chars ? other : least));
     agent.chunks.push(file);
@@ -886,8 +927,8 @@ function chunk(args: { batch: string; out_dir: string; size: number; agents: num
     batch: absolute(args.batch), items: items.length, chunks, agents,
   }, { indent: 2 }));
   print(dumps({
-    items: items.length, chunks: chunks.length, agents, out_dir: absolute(args.out_dir),
-  }, { indent: 2, ascii: true }));
+    items: items.length, chunks: chunks.length, agents, at_once: atOnce, out_dir: absolute(args.out_dir),
+  }, { ascii: true }));
 }
 
 // Reasons are typed on one line, often in ASCII ('znajomosc'), over a posting
@@ -1080,6 +1121,10 @@ export const program: Program = {
       positionals: [{ name: "verdicts", count: "one" }],
       options: [
         { flags: ["--batch"], help: "the batch output, for titles and descriptions" },
+        {
+          flags: ["-o", "--out"],
+          help: "write the calls here and print only the counts and what needs an answer",
+        },
         { flags: ["--only"], choices: SOURCES, help: "route only this source's verdicts, ignoring the rest" },
         {
           flags: ["--apply-linkedin"], kind: "switch",
@@ -1113,14 +1158,25 @@ export const program: Program = {
       }],
       run: report,
     }),
-    command<Parameters<typeof chunk>[0]>({
+    command<ChunkArgs>({
       name: "chunk",
       help: "split a batch into files for parallel judges",
       options: [
         { flags: ["--batch"], required: true, help: "the clustered batch" },
         { flags: ["-o", "--out-dir"], required: true, help: "where to write the files" },
         { flags: ["--size"], type: "int", default: 15, help: "postings per file (default 15)" },
-        { flags: ["--agents"], type: "int", default: 1, help: "how many judges to balance the files across" },
+        {
+          flags: ["--max-chars"], type: "int", default: 60000,
+          help: "characters per file, so one Read takes it whole (default 60000)",
+        },
+        {
+          flags: ["--agents"], type: "int", default: 1,
+          help: "how many judges work at once; a large batch is balanced across more",
+        },
+        {
+          flags: ["--agent-chars"], type: "int", default: 240000,
+          help: "most characters one judge carries (default 240000)",
+        },
       ],
       run: chunk,
     }),
