@@ -44,6 +44,11 @@ field is not the work model: many fully remote postings list an office city, and
 many "remote" ones are on-site. Trust the description over the field. When it
 cannot be settled, return `UNDECIDED` with the question.
 
+A posting that states neither a work model nor where it hires is not settled,
+however well the other gates pass: a line about the team or the company is not a
+work model. Never write `SAVED` with an open location question in the note. The
+question goes to the candidate first.
+
 ## Gate 4 — Salary
 
 Measure against the **top** of the posted range. A band whose ceiling only

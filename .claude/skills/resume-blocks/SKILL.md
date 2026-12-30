@@ -321,6 +321,10 @@ NestJS/Express → `Node.js`; FastAPI/Flask/Django → `Python`; PostgreSQL/MySQ
 <category lines>
 ```
 
+Give all three blocks in full in your final reply, in this format, even when you go on to
+render them into a file. A summary of the Skills block, such as its category names or an item
+count, does not replace it: the user checks the text there.
+
 This skill ends with the blocks. Putting them into a resume file is a separate system —
 the `resume-render` skill copies `CV_Base.html` and fills its placeholders. Never edit
 `CV_Base.html` from here.
